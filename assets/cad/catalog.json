@@ -1,0 +1,367 @@
+{
+  "version": 1,
+  "license": "MIT",
+  "count": 24,
+  "items": [
+    {
+      "id": "stair-straight-oak-closed",
+      "name": "Straight Quarter-Sawn White Oak Closed-Riser Stair",
+      "category": "Complete Stair Assemblies",
+      "codeRef": "IRC R311.7.5 / R311.7.8",
+      "sku": "ASSY-STR-WOAK-16R",
+      "description": "16-riser straight residential flight (10'-0\" total rise, 42\" clear width) with 2x12 carriages, 1-1/16\" white oak bullnose treads, painted risers, and square iron balusters.",
+      "dimensionsMm": [
+        1094,
+        4181,
+        4078
+      ],
+      "glbBytes": 174892,
+      "modelPath": "./stair-straight-oak-closed.glb"
+    },
+    {
+      "id": "stair-l-turn-housed-walnut",
+      "name": "L-Turn Housed-Stringer American Black Walnut Stair",
+      "category": "Complete Stair Assemblies",
+      "codeRef": "IRC R311.7.5 / R311.7.6",
+      "sku": "ASSY-LTRN-WALN-16R",
+      "description": "90-degree quarter-space landing stair with routed housed box stringers, 1-3/4\" American black walnut treads, intermediate landing, and flat-bar modern balustrade.",
+      "dimensionsMm": [
+        2988,
+        4155,
+        2987
+      ],
+      "glbBytes": 251600,
+      "modelPath": "./stair-l-turn-housed-walnut.glb"
+    },
+    {
+      "id": "stair-u-turn-switchback",
+      "name": "U-Turn Switchback Half-Landing Red Oak Stair",
+      "category": "Complete Stair Assemblies",
+      "codeRef": "IRC R311.7.6 / R312.1",
+      "sku": "ASSY-UTRN-ROAK-16R",
+      "description": "180-degree switchback stair with full-width half-space landing, center stairwell gap, select red oak treads, and colonial turned wood balusters.",
+      "dimensionsMm": [
+        2270,
+        4155,
+        3012
+      ],
+      "glbBytes": 353992,
+      "modelPath": "./stair-u-turn-switchback.glb"
+    },
+    {
+      "id": "stair-mono-steel-open",
+      "name": "HSS 6x4 Mono-Spine Open-Riser Architectural Stair",
+      "category": "Complete Stair Assemblies",
+      "codeRef": "IRC R311.7.5.1 (<4\" Open Riser Sphere)",
+      "sku": "ASSY-MONO-HSS64-WOAK",
+      "description": "Powder-coated A500 HSS 6x4x1/4 center mono-stringer with welded steel tread saddles, thick white oak open-riser butcher-block treads, and Type 316 stainless cable railing.",
+      "dimensionsMm": [
+        1089,
+        4155,
+        3814
+      ],
+      "glbBytes": 284604,
+      "modelPath": "./stair-mono-steel-open.glb"
+    },
+    {
+      "id": "stair-floating-cantilever",
+      "name": "Concealed-Ledger Floating Cantilever Walnut & Glass Stair",
+      "category": "Complete Stair Assemblies",
+      "codeRef": "IRC R311.7.5 / R312.1.3",
+      "sku": "ASSY-CANT-WALN-SGP",
+      "description": "Concealed structural steel wall-ledger stair with cantilevered thick walnut box treads and 12mm low-iron SGP frameless glass guardrail.",
+      "dimensionsMm": [
+        1073,
+        4118,
+        3803
+      ],
+      "glbBytes": 127796,
+      "modelPath": "./stair-floating-cantilever.glb"
+    },
+    {
+      "id": "stair-exterior-concrete-pt",
+      "name": "IBC Commercial Cast-in-Place Concrete Exterior Egress Stair",
+      "category": "Complete Stair Assemblies",
+      "codeRef": "IBC 1011.2 / 1011.5.2 (7\" Rise / 11\" Tread / 44\" Width)",
+      "sku": "ASSY-EXT-CONC-IBC44",
+      "description": "4,000 PSI cast-in-place architectural concrete stair flight sized to IBC 2024 egress limits (44\" clear width, <=7.0\" rise, >=11.0\" broom-finish tread, 42\" flat-bar guard).",
+      "dimensionsMm": [
+        1126,
+        3433,
+        3928
+      ],
+      "glbBytes": 129688,
+      "modelPath": "./stair-exterior-concrete-pt.glb"
+    },
+    {
+      "id": "guard-square-iron-picket",
+      "name": "5/8\" Powder-Coated Square Iron Picket Balustrade",
+      "category": "Guardrail & Balustrade Systems",
+      "codeRef": "IRC R312.1.2 / R312.1.3 (<4\" Sphere)",
+      "sku": "GRD-IRON-SQ58",
+      "description": "36\" residential guardrail run with 4055 box oak newel posts, white oak 6010 plowed top rail, and 5/8\" matte-black hollow iron balusters @ <3-7/8\" clear spacing.",
+      "dimensionsMm": [
+        2542,
+        980,
+        104
+      ],
+      "glbBytes": 28640,
+      "modelPath": "./guard-square-iron-picket.glb"
+    },
+    {
+      "id": "guard-turned-wood-colonial",
+      "name": "Colonial 1-3/4\" Turned Pin-Top Baluster & 4091 Newel Guard",
+      "category": "Guardrail & Balustrade Systems",
+      "codeRef": "IRC R312.1.2 / R312.1.3",
+      "sku": "GRD-WOOD-TURN175",
+      "description": "Traditional primed turned wood baluster system with select red oak handrail, closed shoe rail, and turned 4091 colonial starting & corner newels.",
+      "dimensionsMm": [
+        2536,
+        954,
+        98
+      ],
+      "glbBytes": 60060,
+      "modelPath": "./guard-turned-wood-colonial.glb"
+    },
+    {
+      "id": "guard-stainless-cable-316",
+      "name": "Type 316 Marine Stainless Horizontal Cable Guardrail",
+      "category": "Guardrail & Balustrade Systems",
+      "codeRef": "IRC R312.1.3 (Tensioned @ 3-1/8\" OC)",
+      "sku": "GRD-SS316-CABLE",
+      "description": "2x2 powder-coated steel posts with 1/8\" 1x19 Type 316 marine stainless cables @ 3-1/8\" OC to prevent 4\" sphere passage under deflection, topped with white oak cap.",
+      "dimensionsMm": [
+        2533,
+        1005,
+        95
+      ],
+      "glbBytes": 99236,
+      "modelPath": "./guard-stainless-cable-316.glb"
+    },
+    {
+      "id": "guard-frameless-glass-sgp",
+      "name": "12mm Tempered Laminated SGP Frameless Glass Balustrade",
+      "category": "Guardrail & Balustrade Systems",
+      "codeRef": "IBC 1015.3 / 2407 (42\" Structural Glass Guard)",
+      "sku": "GRD-GLASS-12MM-SGP",
+      "description": "42\" IBC structural laminated low-iron glass guard mounted in anodized heavy aluminum base shoe with walnut top cap rail.",
+      "dimensionsMm": [
+        2438,
+        1081,
+        62
+      ],
+      "glbBytes": 16188,
+      "modelPath": "./guard-frameless-glass-sgp.glb"
+    },
+    {
+      "id": "guard-flat-bar-modern",
+      "name": "Matte-Black 1/2\" x 1-1/2\" Architectural Steel Flat-Bar Guard",
+      "category": "Guardrail & Balustrade Systems",
+      "codeRef": "IBC 1015.3 / 1015.4 (42\" Commercial Guard)",
+      "sku": "GRD-STEEL-FLATBAR",
+      "description": "Welded architectural flat-bar steel guardrail panel with 42\" IBC guard height, top & bottom channels, and L-corner return.",
+      "dimensionsMm": [
+        2095,
+        1107,
+        1295
+      ],
+      "glbBytes": 39532,
+      "modelPath": "./guard-flat-bar-modern.glb"
+    },
+    {
+      "id": "guard-craftsman-mission",
+      "name": "Quarter-Sawn Mission Square-Slat Craftsman Balustrade",
+      "category": "Guardrail & Balustrade Systems",
+      "codeRef": "IRC R312.1.2 / R312.1.3",
+      "sku": "GRD-OAK-MISSION",
+      "description": "Arts & Crafts quarter-sawn white oak balustrade featuring 6x6 paneled Mission box newels, wide flat slats, and chamfered cap rail.",
+      "dimensionsMm": [
+        2602,
+        984,
+        164
+      ],
+      "glbBytes": 32952,
+      "modelPath": "./guard-craftsman-mission.glb"
+    },
+    {
+      "id": "part-notched-2x12-carriage",
+      "name": "2x12 DF-L #1 Notched Stair Carriage (>=5.0\" Effective Throat)",
+      "category": "Stringers, Hardware & Millwork",
+      "codeRef": "AWC DCA 6 / IRC R502.10 (5.0\" Min Throat)",
+      "sku": "STR-CARR-2X12-DFL1",
+      "description": "Precision-notched 2x12 Douglas Fir-Larch #1 cut stair carriage maintaining >=5.0\" effective uncut throat depth with bottom kicker plate and top connector.",
+      "dimensionsMm": [
+        1867,
+        1334,
+        180
+      ],
+      "glbBytes": 11176,
+      "modelPath": "./part-notched-2x12-carriage.glb"
+    },
+    {
+      "id": "part-lvl-engineered-stringer",
+      "name": "1-3/4\" x 11-7/8\" 2.0E LVL Engineered Closed Stringer",
+      "category": "Stringers, Hardware & Millwork",
+      "codeRef": "IRC R502.1.2 (16.5 ft Span Capacity)",
+      "sku": "STR-CARR-LVL-1188",
+      "description": "Full-depth unnotched 2.0E Laminated Veneer Lumber stair stringer with steel tread ledger cleats for long-span open stairwell flights up to 16'-6\".",
+      "dimensionsMm": [
+        2571,
+        1899,
+        82
+      ],
+      "glbBytes": 17168,
+      "modelPath": "./part-lvl-engineered-stringer.glb"
+    },
+    {
+      "id": "part-mc12-steel-channel",
+      "name": "A36 MC12x10.6 Structural Channel Stringer & Welded Saddles",
+      "category": "Stringers, Hardware & Millwork",
+      "codeRef": "IBC 1607.8 / AISC 360",
+      "sku": "STR-STEEL-MC12X106",
+      "description": "Shop-primed and powder-coated MC12x10.6 structural steel channel stringer with shop-welded horizontal tread carrier angles, base anchor plate, and header shear tab.",
+      "dimensionsMm": [
+        2673,
+        2006,
+        160
+      ],
+      "glbBytes": 24500,
+      "modelPath": "./part-mc12-steel-channel.glb"
+    },
+    {
+      "id": "part-simpson-lscz-connector",
+      "name": "Simpson Strong-Tie LSCZ ZMAX Adjustable Stringer Connector",
+      "category": "Stringers, Hardware & Millwork",
+      "codeRef": "IRC R502.10 / AWC DCA 6",
+      "sku": "SIM-LSCZ",
+      "description": "Field-adjustable ZMAX galvanized 18-gauge steel stair-stringer connector securing notched wood stringer heel to rim joist or stairwell header.",
+      "dimensionsMm": [
+        46,
+        210,
+        86
+      ],
+      "glbBytes": 5824,
+      "modelPath": "./part-simpson-lscz-connector.glb"
+    },
+    {
+      "id": "part-simpson-hus210-hanger",
+      "name": "Simpson Strong-Tie HUS210-2 Heavy Double Trimmer Hanger",
+      "category": "Stringers, Hardware & Millwork",
+      "codeRef": "IRC R502.10 (Stairwell Framing)",
+      "sku": "SIM-HUS210-2",
+      "description": "Double-shear heavy face-mount joist hanger supporting doubled 2x10/2x12 or 2-ply LVL stairwell headers transferring tail-joist and stringer loads.",
+      "dimensionsMm": [
+        165,
+        237,
+        92
+      ],
+      "glbBytes": 5888,
+      "modelPath": "./part-simpson-hus210-hanger.glb"
+    },
+    {
+      "id": "part-graspable-handrail-return",
+      "name": "Type I Graspable 1-3/4\" Oak Wall Handrail w/ Mitered Returns",
+      "category": "Stringers, Hardware & Millwork",
+      "codeRef": "IRC R311.7.8.2 / R311.7.8.5",
+      "sku": "MLW-6010-HR-OAK",
+      "description": "Continuous Type I circular hardwood handrail (1-1/4\" to 2\" cross-section) with 1-1/2\" minimum clear wall standoffs and 90-degree mitered safety wall returns.",
+      "dimensionsMm": [
+        1614,
+        1029,
+        83
+      ],
+      "glbBytes": 60528,
+      "modelPath": "./part-graspable-handrail-return.glb"
+    },
+    {
+      "id": "cutaway-headroom-opening-6ft8",
+      "name": "IRC R311.7.2 6'-8\" (80\") Stairwell Headroom Slab Cutaway",
+      "category": "Stairwell Framing & Code Cutaways",
+      "codeRef": "IRC R311.7.2 / IBC 1011.3 (80\" Min Vertical Headroom)",
+      "sku": "CUT-IRC-HEADROOM-80",
+      "description": "Architectural section cutaway illustrating the critical vertical tangent plumb line from tread nosing to upper floor header soffit preserving >=6'-8\" (2.032m) clearance.",
+      "dimensionsMm": [
+        1400,
+        3983,
+        4520
+      ],
+      "glbBytes": 180188,
+      "modelPath": "./cutaway-headroom-opening-6ft8.glb"
+    },
+    {
+      "id": "cutaway-stairwell-trimmer-header",
+      "name": "IRC R502.10 Doubled LVL Stairwell Trimmer & Header Assembly",
+      "category": "Stairwell Framing & Code Cutaways",
+      "codeRef": "IRC R502.10 (Framing of Floor Openings)",
+      "sku": "BM-LVL-2P-1188",
+      "description": "2-ply 1-3/4\" x 11-7/8\" 2.0E LVL perimeter stairwell framing ring with heavy HHUS/HUS double-shear hangers for openings >4 ft perpendicular to joists.",
+      "dimensionsMm": [
+        1315,
+        302,
+        3215
+      ],
+      "glbBytes": 22444,
+      "modelPath": "./cutaway-stairwell-trimmer-header.glb"
+    },
+    {
+      "id": "cutaway-r302-gypsum-soffit",
+      "name": "IRC R302.7 Gypsum Under-Stair Fire Soffit & R302.11 Fireblocking",
+      "category": "Stairwell Framing & Code Cutaways",
+      "codeRef": "IRC R302.7 / R302.11(3)",
+      "sku": "GYP-USG-58X-SOFFIT",
+      "description": "Cutaway assembly showing enclosed accessible under-stair storage protected with 1/2\" / 5/8\" Type X gypsum board soffit and solid 2x top/bottom stringer fireblocking.",
+      "dimensionsMm": [
+        997,
+        3723,
+        3274
+      ],
+      "glbBytes": 207644,
+      "modelPath": "./cutaway-r302-gypsum-soffit.glb"
+    },
+    {
+      "id": "cutaway-winder-walkline",
+      "name": "IRC R311.7.5.2.1 90-Degree Winder Tread & 12\" Walk-Line Cutaway",
+      "category": "Stairwell Framing & Code Cutaways",
+      "codeRef": "IRC R311.7.5.2.1 (>=6\" Narrow / >=10\" @ 12\" Walk Line)",
+      "sku": "CUT-IRC-WINDER-WL12",
+      "description": "Three-step 90-degree winder turn demonstrating >=6.0\" minimum tread depth at the narrow apex and >=10.0\" tread depth along the 12\" offset walk-line locus.",
+      "dimensionsMm": [
+        1882,
+        1330,
+        2192
+      ],
+      "glbBytes": 74116,
+      "modelPath": "./cutaway-winder-walkline.glb"
+    },
+    {
+      "id": "cutaway-dollhouse-rail-split",
+      "name": "Dollhouse Level-Isolate Split Balustrade Stair Assembly",
+      "category": "Stairwell Framing & Code Cutaways",
+      "codeRef": "IRC R311.7.8 / Dollhouse Cutaway Plane",
+      "sku": "CUT-DOLLHOUSE-SPLIT",
+      "description": "Multi-flight stair assembly split across a mid-storey 1.52m cutaway plane, separating lower-flight and upper-flight rail groups for clean 1F/2F dollhouse view modes.",
+      "dimensionsMm": [
+        3004,
+        4155,
+        2987
+      ],
+      "glbBytes": 421648,
+      "modelPath": "./cutaway-dollhouse-rail-split.glb"
+    },
+    {
+      "id": "cutaway-2f-gallery-well",
+      "name": "Second-Floor Gallery Overlook Guardrail & Trimmer Well",
+      "category": "Stairwell Framing & Code Cutaways",
+      "codeRef": "IRC R312.1.1 / R502.10 (>30\" Drop Open Well)",
+      "sku": "CUT-2F-GALLERY-WELL",
+      "description": "Complete second-floor stairwell arrival well combining doubled LVL trimmer framing, white oak gallery flooring nosings, and 38\" U-shaped overlook guardrail.",
+      "dimensionsMm": [
+        3100,
+        1508,
+        3875
+      ],
+      "glbBytes": 129268,
+      "modelPath": "./cutaway-2f-gallery-well.glb"
+    }
+  ]
+}
