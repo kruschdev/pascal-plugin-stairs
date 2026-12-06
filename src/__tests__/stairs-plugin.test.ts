@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import * as THREE from 'three'
 import {
   INCH_M,
   IRC_STAIR_LIMITS,
@@ -12,6 +13,7 @@ import {
   computeStairwellOpening,
   generateStairsBom,
   generateStairsSchedulePack,
+  rotateStairXZ,
   sizeStairStringersAndTrimmers,
   solveStairGeometry,
 } from '../irc'
@@ -884,5 +886,373 @@ describe('@kruschdev/pascal-plugin-stairs — /audit-fix Regression Suite (AF-01
     })
     expect(mdRes.ok).toBe(true)
     expect(typeof baseLine.identity.sku).toBe('string')
+  })
+
+  test('3D Grounding & Turn-Clearance Gate: zero floating meshes across all 24 CAD models + solved L/U/winder turns', () => {
+    // Exact OBB + triangle surface sampling so diagonal rails neither fake overlap via coarse AABBs nor suffer sample gaps
+    type SampledMesh = {
+      name: string
+      pts: THREE.Vector3[]
+      worldBox: THREE.Box3
+      isExactLocalObb: boolean
+      localBox: THREE.Box3
+      invWorld: THREE.Matrix4
+      maxScale: number
+    }
+
+    function buildSampledMesh(mesh: THREE.Mesh): SampledMesh | null {
+      const geom = mesh.geometry
+      geom.computeBoundingBox()
+      const lb = geom.boundingBox
+      if (!lb) return null
+      const isExtrude = geom.type === 'ExtrudeGeometry'
+      const pts: THREE.Vector3[] = []
+      const posAttr = geom.getAttribute('position')
+
+      if (isExtrude && posAttr && posAttr.count >= 3) {
+        // Sample actual 3D triangles (vertices + dense edge/centroid subdivisions <= 5cm)
+        const idxAttr = geom.getIndex()
+        const triCount = idxAttr ? Math.floor(idxAttr.count / 3) : Math.floor(posAttr.count / 3)
+        const va = new THREE.Vector3()
+        const vb = new THREE.Vector3()
+        const vc = new THREE.Vector3()
+        for (let t = 0; t < triCount; t++) {
+          const i0 = idxAttr ? idxAttr.getX(t * 3) : t * 3
+          const i1 = idxAttr ? idxAttr.getX(t * 3 + 1) : t * 3 + 1
+          const i2 = idxAttr ? idxAttr.getX(t * 3 + 2) : t * 3 + 2
+          va.set(posAttr.getX(i0), posAttr.getY(i0), posAttr.getZ(i0)).applyMatrix4(mesh.matrixWorld)
+          vb.set(posAttr.getX(i1), posAttr.getY(i1), posAttr.getZ(i1)).applyMatrix4(mesh.matrixWorld)
+          vc.set(posAttr.getX(i2), posAttr.getY(i2), posAttr.getZ(i2)).applyMatrix4(mesh.matrixWorld)
+          pts.push(va.clone(), vb.clone(), vc.clone())
+          pts.push(new THREE.Vector3().addVectors(va, vb).add(vc).multiplyScalar(1 / 3))
+          for (const [e0, e1] of [
+            [va, vb],
+            [vb, vc],
+            [vc, va],
+          ] as const) {
+            const d = e0.distanceTo(e1)
+            const steps = Math.min(24, Math.ceil(d / 0.06))
+            for (let s = 1; s < steps; s++) {
+              pts.push(new THREE.Vector3().lerpVectors(e0, e1, s / steps))
+            }
+          }
+        }
+      } else {
+        // Sample OBB boundary at <= 6cm steps
+        const sx = lb.max.x - lb.min.x
+        const sy = lb.max.y - lb.min.y
+        const sz = lb.max.z - lb.min.z
+        const nx = Math.max(2, Math.min(64, Math.ceil(sx / 0.06) + 1))
+        const ny = Math.max(2, Math.min(64, Math.ceil(sy / 0.06) + 1))
+        const nz = Math.max(2, Math.min(64, Math.ceil(sz / 0.06) + 1))
+        for (let ix = 0; ix < nx; ix++) {
+          const x = lb.min.x + (sx * ix) / (nx - 1)
+          for (let iy = 0; iy < ny; iy++) {
+            const y = lb.min.y + (sy * iy) / (ny - 1)
+            for (let iz = 0; iz < nz; iz++) {
+              const z = lb.min.z + (sz * iz) / (nz - 1)
+              if (
+                ix === 0 ||
+                ix === nx - 1 ||
+                iy === 0 ||
+                iy === ny - 1 ||
+                iz === 0 ||
+                iz === nz - 1
+              ) {
+                pts.push(new THREE.Vector3(x, y, z).applyMatrix4(mesh.matrixWorld))
+              }
+            }
+          }
+        }
+      }
+
+      const worldBox = new THREE.Box3()
+      for (const p of pts) worldBox.expandByPoint(p)
+      const scaleVec = new THREE.Vector3()
+      mesh.matrixWorld.decompose(new THREE.Vector3(), new THREE.Quaternion(), scaleVec)
+      return {
+        name: mesh.name || mesh.parent?.name || 'mesh',
+        pts,
+        worldBox,
+        isExactLocalObb: !isExtrude,
+        localBox: lb.clone(),
+        invWorld: mesh.matrixWorld.clone().invert(),
+        maxScale: Math.max(Math.abs(scaleVec.x), Math.abs(scaleVec.y), Math.abs(scaleVec.z), 1e-4),
+      }
+    }
+
+    function meshesTouchWithin(a: SampledMesh, b: SampledMesh, tolM: number): boolean {
+      const tmp = new THREE.Vector3()
+      if (b.isExactLocalObb) {
+        const localTol = tolM / b.maxScale
+        for (let i = 0; i < a.pts.length; i++) {
+          tmp.copy(a.pts[i]!).applyMatrix4(b.invWorld)
+          if (b.localBox.distanceToPoint(tmp) <= localTol) return true
+        }
+      }
+      if (a.isExactLocalObb) {
+        const localTol = tolM / a.maxScale
+        for (let i = 0; i < b.pts.length; i++) {
+          tmp.copy(b.pts[i]!).applyMatrix4(a.invWorld)
+          if (a.localBox.distanceToPoint(tmp) <= localTol) return true
+        }
+      }
+      if (a.isExactLocalObb && b.isExactLocalObb) return false
+      const tolSq = tolM * tolM
+      for (let pa = 0; pa < a.pts.length; pa++) {
+        const p1 = a.pts[pa]!
+        for (let pb = 0; pb < b.pts.length; pb++) {
+          if (p1.distanceToSquared(b.pts[pb]!) <= tolSq) return true
+        }
+      }
+      return false
+    }
+
+    function isWorldVisible(obj: THREE.Object3D): boolean {
+      for (let cur: THREE.Object3D | null = obj; cur; cur = cur.parent) {
+        if (!cur.visible) return false
+      }
+      return true
+    }
+
+    function countConnectedMeshComponents(root: THREE.Object3D, weldTolM = 0.042): {
+      meshCount: number
+      componentCount: number
+      isolatedSample: string[]
+    } {
+      root.updateMatrixWorld(true)
+      const meshes: SampledMesh[] = []
+      root.traverse((obj) => {
+        if (!isWorldVisible(obj)) return
+        const m = obj as THREE.Mesh
+        if (!m.isMesh) return
+        const sm = buildSampledMesh(m)
+        if (sm && sm.pts.length > 0) meshes.push(sm)
+      })
+      if (meshes.length <= 1) {
+        return { meshCount: meshes.length, componentCount: meshes.length, isolatedSample: [] }
+      }
+
+      const adj: number[][] = Array.from({ length: meshes.length }, () => [])
+      for (let i = 0; i < meshes.length; i++) {
+        const a = meshes[i]!
+        const expandedA = a.worldBox.clone().expandByScalar(weldTolM)
+        for (let j = i + 1; j < meshes.length; j++) {
+          const b = meshes[j]!
+          if (!expandedA.intersectsBox(b.worldBox)) continue
+          if (meshesTouchWithin(a, b, weldTolM)) {
+            adj[i]!.push(j)
+            adj[j]!.push(i)
+          }
+        }
+      }
+
+      const visited = new Uint8Array(meshes.length)
+      const comps: number[][] = []
+      for (let i = 0; i < meshes.length; i++) {
+        if (visited[i]) continue
+        const comp: number[] = []
+        const q = [i]
+        visited[i] = 1
+        while (q.length > 0) {
+          const cur = q.pop()!
+          comp.push(cur)
+          for (const nb of adj[cur]!) {
+            if (!visited[nb]) {
+              visited[nb] = 1
+              q.push(nb)
+            }
+          }
+        }
+        comps.push(comp)
+      }
+      comps.sort((a, b) => b.length - a.length)
+      const isolatedSample = comps
+        .slice(1)
+        .map((c) => {
+          const m = meshes[c[0]!]!
+          const ctr = m.worldBox.getCenter(new THREE.Vector3())
+          return `${m.name}@(${ctr.x.toFixed(2)},${ctr.y.toFixed(2)},${ctr.z.toFixed(2)})[n=${c.length}]`
+        })
+      return { meshCount: meshes.length, componentCount: comps.length, isolatedSample }
+    }
+
+    // 1. Every single one of the 24 catalog models must be 1 single grounded structural component
+    for (const entry of STAIRS_CAD_CATALOG) {
+      const grp = entry.build()
+      const res = countConnectedMeshComponents(grp)
+      if (res.componentCount !== 1) {
+        throw new Error(
+          `Catalog '${entry.id}' has ${res.componentCount} disconnected 3D components (floating: ${res.isolatedSample.join(', ')})`,
+        )
+      }
+      expect(res.componentCount).toBe(1)
+    }
+
+    // 2. Every solved multi-flight layout (straight, l-turn left/right, u-turn left/right, winder left/right)
+    //    must have 1 connected component AND zero landing rails obstructing walker turn throats
+    for (const layout of ['straight', 'l-turn', 'u-turn', 'winder'] as const) {
+      for (const turn of ['left', 'right'] as const) {
+        if (layout === 'straight' && turn === 'right') continue
+        const plan = solveStairGeometry({
+          name: `Test ${layout} ${turn}`,
+          layout,
+          turn,
+          totalRiseM: 3.048,
+          widthM: 1.0668,
+        })
+        const nodesMap: Record<string, any> = {
+          stair_t: { ...plan.stair, id: 'stair_t', type: 'stair' },
+        }
+        const childIds: string[] = []
+        plan.segments.forEach((s, idx) => {
+          const id = `seg_t_${idx}`
+          childIds.push(id)
+          nodesMap[id] = { ...s, id, type: 'stair-segment', parentId: 'stair_t' }
+        })
+        nodesMap.stair_t.children = childIds
+
+        const built = buildArchitecturalStair3D(nodesMap.stair_t, nodesMap)
+        const conn = countConnectedMeshComponents(built.root)
+        if (conn.componentCount !== 1) {
+          throw new Error(
+            `Solved '${layout}-${turn}' has ${conn.componentCount} disconnected 3D components (${conn.isolatedSample.join(', ')})`,
+          )
+        }
+        expect(conn.componentCount).toBe(1)
+
+        // Verify walker throat clearance across every flight entry/exit at landings
+        if (layout === 'l-turn' || layout === 'u-turn') {
+          built.root.updateMatrixWorld(true)
+          const tfs = computeSegmentTransforms(
+            childIds.map((cid) => nodesMap[cid]),
+          )
+          for (let sIdx = 0; sIdx < childIds.length; sIdx++) {
+            const seg = nodesMap[childIds[sIdx]!]
+            if (seg.segmentType !== 'stair') continue
+            const tf = tfs[sIdx]!
+            // Probe walker torso box (`0.46m` wide, `y = +0.42m..+0.92m` above tread/landing) at entry & exit of every flight
+            const isFirstFlight = sIdx === 0
+            const isLastFlight = sIdx === childIds.length - 1
+            const probes: Array<{ z: number; yBase: number }> = []
+            if (!isFirstFlight) probes.push({ z: 0.02, yBase: 0.22 })
+            if (!isLastFlight) probes.push({ z: seg.length - 0.02, yBase: seg.height })
+            for (const { z: probeZ, yBase: probeYBase } of probes) {
+              const [wx, wz] = rotateStairXZ(0, probeZ, tf.rotation)
+              const probeCenter = new THREE.Vector3(
+                tf.position[0] + wx,
+                tf.position[1] + probeYBase + 0.55,
+                tf.position[2] + wz,
+              )
+              const throatBox = new THREE.Box3().setFromCenterAndSize(
+                probeCenter,
+                new THREE.Vector3(0.46, 0.55, 0.46),
+              )
+              let blockingMesh = ''
+              built.root.traverse((obj) => {
+                if (blockingMesh || !isWorldVisible(obj) || !(obj as THREE.Mesh).isMesh) return
+                const sm = buildSampledMesh(obj as THREE.Mesh)
+                if (!sm) return
+                if (sm.isExactLocalObb) {
+                  const localProbe = probeCenter.clone().applyMatrix4(sm.invWorld)
+                  if (sm.localBox.containsPoint(localProbe)) {
+                    blockingMesh = `${sm.name || 'rail'}@(${probeCenter.x.toFixed(2)},${probeCenter.y.toFixed(2)},${probeCenter.z.toFixed(2)})`
+                    return
+                  }
+                }
+                for (const p of sm.pts) {
+                  if (throatBox.containsPoint(p)) {
+                    blockingMesh = `${sm.name || 'rail'}@(${p.x.toFixed(2)},${p.y.toFixed(2)},${p.z.toFixed(2)})`
+                    break
+                  }
+                }
+              })
+              expect(blockingMesh).toBe('')
+            }
+          }
+        }
+      }
+    }
+
+    // 3. Cutaway upperRailGroups parent-space isolation (U-turn gap bar + winder upper newel post)
+    //    & 4-step cable stanchion deduplication + enclosed stair handrail fallback
+    const wPlan = solveStairGeometry({ layout: 'winder', turn: 'right', totalRiseM: 3.048, widthM: 1.0668 })
+    const wMap: Record<string, any> = { stair_w: { ...wPlan.stair, id: 'stair_w', type: 'stair' } }
+    wMap.stair_w.children = wPlan.segments.map((s, i) => {
+      const id = `ws_${i}`
+      wMap[id] = { ...s, id, type: 'stair-segment', parentId: 'stair_w' }
+      return id
+    })
+    const wBuilt = buildArchitecturalStair3D(wMap.stair_w, wMap, { cutawayRailSplitY: 1.0 })
+    expect(wBuilt.upperRailGroups.length).toBeGreaterThan(0)
+    // Every upperRailGroup must be parented directly to its own `ws_*` segment group (never cross-parented)
+    for (const ug of wBuilt.upperRailGroups) {
+      expect(ug.parent?.name?.startsWith('ws_')).toBe(true)
+      ug.visible = false
+    }
+    wBuilt.root.updateMatrixWorld(true)
+    const wBoxCutaway = new THREE.Box3()
+    wBuilt.root.traverse((obj) => {
+      if (isWorldVisible(obj) && (obj as THREE.Mesh).isMesh) {
+        const sm = buildSampledMesh(obj as THREE.Mesh)
+        if (sm) for (const p of sm.pts) wBoxCutaway.expandByPoint(p)
+      }
+    })
+    // With upperRailGroups hidden, top of stair should be near totalRiseM (~3.17m), not +guardH (~4.15m)
+    expect(wBoxCutaway.max.y).toBeLessThan(3.4)
+
+    // 4-step long-run cable stair deduplicates intermediate cable stanchions (zero overlapping positions)
+    const lowStepMap: Record<string, any> = {
+      stair_ls: { id: 'stair_ls', type: 'stair', width: 1.0668, children: ['ls_0'] },
+      ls_0: {
+        id: 'ls_0',
+        type: 'stair-segment',
+        parentId: 'stair_ls',
+        segmentType: 'stair',
+        width: 1.0668,
+        length: 4.2,
+        height: 0.72,
+        stepCount: 4,
+        attachmentSide: 'front',
+      },
+    }
+    const lowStepBuilt = buildArchitecturalStair3D(lowStepMap.stair_ls, lowStepMap, {
+      style: 'mono-steel',
+      guardStyle: 'stainless-cable',
+      openGuardSide: 'right',
+    })
+    const stanchionCenters = new Set<string>()
+    let duplicateStanchions = 0
+    lowStepBuilt.root.updateMatrixWorld(true)
+    lowStepBuilt.root.traverse((obj) => {
+      const m = obj as THREE.Mesh
+      if (m.isMesh && m.geometry.type === 'BoxGeometry') {
+        m.geometry.computeBoundingBox()
+        const sz = m.geometry.boundingBox!.getSize(new THREE.Vector3())
+        if (Math.abs(sz.x - 0.026) < 1e-4 && Math.abs(sz.z - 0.032) < 1e-4) {
+          const wp = m.getWorldPosition(new THREE.Vector3())
+          const key = `${wp.x.toFixed(3)},${wp.y.toFixed(3)},${wp.z.toFixed(3)}`
+          if (stanchionCenters.has(key)) duplicateStanchions += 1
+          stanchionCenters.add(key)
+        }
+      }
+    })
+    expect(duplicateStanchions).toBe(0)
+
+    // Enclosed stair (`openGuardSide: 'none'`) in wall-less scene still receives `wallHandrailSide: 'left'` to pass STR-IRC-10
+    const enclosedScene: Record<string, any> = {
+      lvl_1: { id: 'lvl_1', type: 'level', level: 0, height: 3.048, children: [] },
+      lvl_2: { id: 'lvl_2', type: 'level', level: 1, height: 2.7432, children: [] },
+    }
+    const encRes = stairsAgentOperations.stairs_solve_and_place(enclosedScene, {
+      levelId: 'lvl_1',
+      upperLevelId: 'lvl_2',
+      layout: 'straight',
+      totalRiseM: 3.048,
+      openGuardSide: 'none',
+    })
+    expect(encRes.ok).toBe(true)
+    for (const c of encRes.createdNodes ?? []) enclosedScene[c.id] = c
+    expect(auditSceneStairs(enclosedScene).errorCount).toBe(0)
   })
 })

@@ -172,20 +172,36 @@ const html = `<!doctype html>
         await fetch('/glb-error', { method: 'POST', body: s.id + ': ' + String(err) });
         throw err;
       }
+      gltf.scene.traverse((obj) => {
+        if (obj.isMesh && obj.material) {
+          for (const mat of Array.isArray(obj.material) ? obj.material : [obj.material]) {
+            if (mat && mat.transparent) mat.depthWrite = false;
+          }
+        }
+      });
       scene.add(gltf.scene);
+      gltf.scene.updateMatrixWorld(true);
 
       const box = new THREE.Box3().setFromObject(gltf.scene);
       const center = new THREE.Vector3();
+      const size = new THREE.Vector3();
       box.getCenter(center);
-      const radius = Math.max(0.25, box.getBoundingSphere(new THREE.Sphere()).radius);
+      box.getSize(size);
+      const radius = Math.max(0.25, 0.5 * Math.hypot(size.x, size.y, size.z));
 
       const fov = 35;
-      const camera = new THREE.PerspectiveCamera(fov, 460 / 598, 0.01, Math.max(40, radius * 30));
+      const camera = new THREE.PerspectiveCamera(fov, 460 / 598, 0.04, Math.max(60, radius * 40));
+      const halfV = THREE.MathUtils.degToRad(fov * 0.5);
+      const halfH = Math.atan(Math.tan(halfV) * camera.aspect);
       const dir = new THREE.Vector3(s.dir[0], s.dir[1], s.dir[2]).normalize();
-      const dist = (radius * s.fitScale) / Math.sin(THREE.MathUtils.degToRad(fov * 0.5));
+      const dist = (radius * s.fitScale) / Math.sin(Math.min(halfV, halfH));
       camera.position.copy(center).addScaledVector(dir, dist);
       camera.lookAt(center);
       renderer.render(scene, camera);
+      const gl = renderer.getContext();
+      gl.flush();
+      gl.finish();
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
 
       const card = document.createElement('div');
       card.className = 'panel';

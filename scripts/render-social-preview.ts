@@ -145,14 +145,16 @@ const html = `<!doctype html>
     overflow: hidden;
     border: 1px solid rgba(56,189,248,0.38);
     box-shadow: 0 20px 44px rgba(0,0,0,0.55);
-    background: #0f172a;
-    position: relative;
+    background: #0b1220;
+    display: flex;
+    flex-direction: column;
   }
   .frame.top img {
     width: 100%;
-    height: 300px;
-    object-fit: cover;
-    object-position: center 48%;
+    height: 222px;
+    object-fit: contain;
+    background: #0b1220;
+    padding: 4px 6px 0;
     display: block;
   }
   .frame.bot {
@@ -160,22 +162,19 @@ const html = `<!doctype html>
   }
   .frame.bot img {
     width: 100%;
-    height: 236px;
-    object-fit: cover;
-    object-position: center 14%;
+    height: 268px;
+    object-fit: contain;
+    background: #0b1220;
+    padding: 4px 6px 0;
     display: block;
   }
   .badge-cap {
-    position: absolute;
-    bottom: 8px;
-    left: 10px;
-    padding: 4px 9px;
-    border-radius: 6px;
-    background: rgba(10,15,28,0.88);
-    border: 1px solid rgba(148,163,184,0.28);
+    padding: 6px 12px;
+    background: rgba(15,23,42,0.96);
+    border-top: 1px solid rgba(148,163,184,0.22);
     font-size: 11px;
     font-weight: 700;
-    color: #f8fafc;
+    color: #e2e8f0;
   }
 </style>
 </head>

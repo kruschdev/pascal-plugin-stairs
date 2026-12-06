@@ -119,13 +119,16 @@ const html = `<!doctype html>
     for (const item of items) {
       const scene = new THREE.Scene();
       scene.environment = envTex;
-      scene.add(new THREE.HemisphereLight(0xe2e8f0, 0x1e293b, 1.4));
-      const key = new THREE.DirectionalLight(0xfff7ed, 2.2);
-      key.position.set(3.0, 4.8, 3.8);
+      scene.add(new THREE.HemisphereLight(0xf1f5f9, 0x334155, 1.7));
+      const key = new THREE.DirectionalLight(0xfff7ed, 2.3);
+      key.position.set(-3.2, 5.2, -3.8);
       scene.add(key);
-      const fill = new THREE.DirectionalLight(0x93c5fd, 0.85);
-      fill.position.set(-2.5, 1.8, 2.2);
+      const fill = new THREE.DirectionalLight(0xbae6fd, 1.25);
+      fill.position.set(3.2, 2.6, 3.4);
       scene.add(fill);
+      const rim = new THREE.DirectionalLight(0x7dd3fc, 1.1);
+      rim.position.set(0, 3.5, 4.5);
+      scene.add(rim);
 
       let gltf;
       try {
@@ -134,20 +137,43 @@ const html = `<!doctype html>
         await fetch('/glb-error', { method: 'POST', body: item.id + ': ' + String(err) });
         throw err;
       }
+      gltf.scene.traverse((obj) => {
+        if (obj.isMesh && obj.material) {
+          for (const mat of Array.isArray(obj.material) ? obj.material : [obj.material]) {
+            if (mat && mat.transparent) mat.depthWrite = false;
+          }
+        }
+      });
       scene.add(gltf.scene);
+      gltf.scene.updateMatrixWorld(true);
 
       const box = new THREE.Box3().setFromObject(gltf.scene);
       const center = new THREE.Vector3();
+      const size = new THREE.Vector3();
       box.getCenter(center);
-      const radius = Math.max(0.08, box.getBoundingSphere(new THREE.Sphere()).radius);
+      box.getSize(size);
+      const radius = Math.max(0.08, 0.5 * Math.hypot(size.x, size.y, size.z));
 
       const fov = 36;
-      const camera = new THREE.PerspectiveCamera(fov, 300 / 222, 0.01, Math.max(30, radius * 30));
-      const dir = new THREE.Vector3(0.84, 0.56, 0.94).normalize();
-      const dist = (radius * 1.14) / Math.sin(THREE.MathUtils.degToRad(fov * 0.5));
+      const camera = new THREE.PerspectiveCamera(fov, 300 / 222, 0.03, Math.max(60, radius * 40));
+      const halfV = THREE.MathUtils.degToRad(fov * 0.5);
+      const halfH = Math.atan(Math.tan(halfV) * camera.aspect);
+      const isFrontNegZStair =
+        item.id.startsWith('stair-') ||
+        item.id === 'cutaway-headroom-opening-6ft8' ||
+        item.id === 'cutaway-r302-gypsum-soffit' ||
+        item.id === 'cutaway-dollhouse-rail-split';
+      const dir = isFrontNegZStair
+        ? new THREE.Vector3(-0.88, 0.54, -0.92).normalize()
+        : new THREE.Vector3(0.84, 0.56, 0.94).normalize();
+      const dist = (radius * 1.16) / Math.sin(Math.min(halfV, halfH));
       camera.position.copy(center).addScaledVector(dir, dist);
       camera.lookAt(center);
       renderer.render(scene, camera);
+      const gl = renderer.getContext();
+      gl.flush();
+      gl.finish();
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
 
       const card = document.createElement('div');
       card.className = 'card';

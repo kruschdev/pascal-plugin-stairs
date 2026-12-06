@@ -304,12 +304,35 @@ function buildGraspableHandrailReturnGroup(): THREE.Group {
     metalness: 0.78,
     roughness: 0.32,
   })
+  const wallMat = new THREE.MeshStandardMaterial({
+    color: 0x64748b,
+    roughness: 0.86,
+    metalness: 0.04,
+  })
 
   // Type I 1-3/4" (44.5mm) round graspable handrail @ 34 deg stair slope
   const lengthM = 1.85
   const pitch = 0.56
   const railRadius = 0.0222
   const clearanceOffsetZ = 0.0603 // 1-1/2" clear wall offset + half rail
+
+  // Sloped cutaway stairwell drywall backing board + oak cap trim so brackets & 90-deg returns mount visibly
+  addBoxPart(
+    group,
+    [lengthM + 0.28, 0.34, 0.032],
+    [0, 0.53, -0.016],
+    wallMat,
+    [0, 0, pitch],
+    'CutawayStairwellWall',
+  )
+  addBoxPart(
+    group,
+    [lengthM + 0.29, 0.024, 0.042],
+    [0, 0.53 + 0.17 * Math.cos(pitch), -0.016],
+    oakMat,
+    [0, 0, pitch],
+    'CutawayWallCapTrim',
+  )
 
   const railCyl = new THREE.CylinderGeometry(railRadius, railRadius, lengthM, 18)
   railCyl.rotateZ(Math.PI / 2)
@@ -355,12 +378,13 @@ function buildHeadroomCutawayGroup(): THREE.Group {
   const group = new THREE.Group()
   group.name = 'cutaway-headroom-opening-6ft8'
   const slabMat = getTreadMaterialForSpecies('concrete')
+  const lvlMat = getTreadMaterialForSpecies('hard-maple')
   const gaugeMat = new THREE.MeshStandardMaterial({
     color: 0x10b981,
     roughness: 0.4,
     metalness: 0.2,
     transparent: true,
-    opacity: 0.55,
+    opacity: 0.65,
   })
 
   const { stairNode, nodesMap } = makeSyntheticStairNodes(
@@ -380,23 +404,32 @@ function buildHeadroomCutawayGroup(): THREE.Group {
     style: 'oak-stringer',
     guardStyle: 'square-picket',
     treadSpecies: 'white-oak',
+    openGuardSide: 'both',
+    wallHandrailSide: 'none',
   })
   group.add(built.root)
 
-  // Upper 2F slab header edge positioned at exact 6'-8" (2.032m) headroom limit
-  const slabThickness = 0.28
+  // Grounded 1F floor slab strip + 4 cutaway structural columns supporting the 2F stairwell frame
+  const slabThickness = 0.248
   const upperY = 2.85
-  // At z = 1.05m along flight, nosing y ~ 0.80m -> 0.80 + 2.032 = 2.832m soffit
-  addBoxPart(group, [1.4, slabThickness, 0.85], [0, upperY - slabThickness * 0.5, 0.42], slabMat, [0, 0, 0], 'UpperSubfloorHeader')
-  addBoxPart(group, [1.4, slabThickness, 0.75], [0, upperY - slabThickness * 0.5, 4.12], slabMat, [0, 0, 0], 'ArrivalLandingSlab')
+  addBoxPart(group, [1.44, 0.14, 4.6], [0, -0.07, 2.25], slabMat, [0, 0, 0], 'LowerFloorSlab')
+  addBoxPart(group, [1.44, slabThickness, 0.72], [0, upperY - slabThickness * 0.5, 0.36], slabMat, [0, 0, 0], 'UpperSubfloorHeader')
+  addBoxPart(group, [1.44, slabThickness, 0.82], [0, upperY - slabThickness * 0.5, 4.09], slabMat, [0, 0, 0], 'ArrivalLandingSlab')
 
-  // Vertical 6'-8" (2.032m) IRC R311.7.2 clearance gauge prism
-  const soffitY = upperY - slabThickness
-  const nosingBelowHeaderY = soffitY - 2.032
+  // Continuous 2-ply LVL side stairwell trimmers framing the 6'-8" opening + 4 bearing posts to 1F slab
+  for (const sx of [-0.66, 0.66] as const) {
+    addBoxPart(group, [0.089, slabThickness, 4.5], [sx, upperY - slabThickness * 0.5, 2.25], lvlMat, [0, 0, 0], 'SideStairwellTrimmer')
+    for (const sz of [0.08, 4.42] as const) {
+      addBoxPart(group, [0.09, upperY - slabThickness, 0.09], [sx, (upperY - slabThickness) * 0.5, sz], lvlMat, [0, 0, 0], 'FrameBearingPost')
+    }
+  }
+
+  // Vertical 6'-8" (2.032m) IRC R311.7.2 clearance gauge prism flush from Tread 3 nosing (`y=0.57m`) to header soffit (`y=2.602m`)
+  const tread3Y = 3 * (2.85 / 15)
   addBoxPart(
     group,
     [0.09, 2.032, 0.09],
-    [0, nosingBelowHeaderY + 1.016, 0.84],
+    [0, tread3Y + 1.016, 0.68],
     gaugeMat,
     [0, 0, 0],
     'IRC6ft8HeadroomGauge',
@@ -409,6 +442,7 @@ function buildR302GypsumSoffitCutawayGroup(): THREE.Group {
   const group = new THREE.Group()
   group.name = 'cutaway-r302-gypsum-soffit'
   const studMat = getTreadMaterialForSpecies('douglas-fir')
+  const floorMat = getTreadMaterialForSpecies('concrete')
   const gypsumMat = new THREE.MeshStandardMaterial({
     color: 0xf1f5f9,
     roughness: 0.88,
@@ -437,10 +471,15 @@ function buildR302GypsumSoffitCutawayGroup(): THREE.Group {
     style: 'housed-box-oak',
     guardStyle: 'turned-baluster',
     treadSpecies: 'red-oak',
+    openGuardSide: 'both',
+    wallHandrailSide: 'none',
   })
   group.add(built.root)
 
-  // Sloped 1/2" / 5/8" Type X gypsum soffit sheet under carriage
+  // Grounded 1F floor base strip uniting stair heel & under-stair closet framing
+  addBoxPart(group, [1.12, 0.08, 3.4], [0, -0.04, 1.62], floorMat, [0, 0, 0], 'ClosetSubfloorSlab')
+
+  // Sloped 5/8" Type X gypsum soffit sheet flush under carriage
   const slopeLen = Math.hypot(3.2, 2.45)
   const pitch = Math.atan2(2.45, 3.2)
   addBoxPart(
@@ -452,21 +491,28 @@ function buildR302GypsumSoffitCutawayGroup(): THREE.Group {
     'R302GypsumSoffitBoard',
   )
 
-  // Cutaway under-stair closet framing studs + R302.11(3) fireblocking
+  // Grounded 2x4 bottom sole plate + cutaway under-stair closet framing studs + R302.11(3) fireblocking
+  addBoxPart(group, [0.0889, 0.0381, 2.8], [-0.44, 0.019, 1.68], studMat, [0, 0, 0], 'ClosetSolePlate')
   for (let i = 1; i <= 5; i++) {
-    const z = i * 0.52
-    const h = Math.max(0.25, (z / 3.2) * 2.45 - 0.22)
-    addBoxPart(group, [0.0381, h, 0.0889], [-0.46, h * 0.5, z], studMat, [0, 0, 0], `UnderStairStud_${i}`)
+    const z = 0.4 + i * 0.48
+    const soffitAtZ = (z / 3.2) * 2.45 - 0.165
+    const h = Math.max(0.18, soffitAtZ - 0.0381)
+    addBoxPart(group, [0.0889, h, 0.0381], [-0.44, 0.0381 + h * 0.5, z], studMat, [0, 0, 0], `UnderStairStud_${i}`)
   }
-  addBoxPart(group, [0.96, 0.0381, 0.18], [0, 0.06, 0.12], fireblockMat, [0, 0, 0], 'BottomFireblockR302_11')
-  addBoxPart(group, [0.96, 0.18, 0.0381], [0, 2.31, 3.16], fireblockMat, [0, 0, 0], 'TopFireblockR302_11')
+  addBoxPart(group, [0.96, 0.0381, 0.18], [0, 0.019, 0.12], fireblockMat, [0, 0, 0], 'BottomFireblockR302_11')
+  addBoxPart(group, [0.96, 0.18, 0.0381], [0, 2.28, 3.16], fireblockMat, [0, 0, 0], 'TopFireblockR302_11')
 
   return group
 }
 
 function buildWinderWalklineCutawayGroup(): THREE.Group {
+  const outerRoot = new THREE.Group()
+  outerRoot.name = 'cutaway-winder-walkline'
   const group = new THREE.Group()
-  group.name = 'cutaway-winder-walkline'
+  // Orient open approach risers toward +Z/+X studio camera so all 3 winder treads & walk-line markers face viewer
+  group.rotation.y = Math.PI
+  outerRoot.add(group)
+
   const oakMat = getTreadMaterialForSpecies('white-oak')
   const riserMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.75 })
   const walkLineMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.35, metalness: 0.3 })
@@ -477,17 +523,29 @@ function buildWinderWalklineCutawayGroup(): THREE.Group {
   const rInner = 0.3048 // 12" inner radius => 6.21" narrow chord (>= 6" IRC R311.7.5.2.1)
   const rOuter = rInner + widthM
 
-  // 2 approach straight steps advancing in +Z
+  // 2 approach straight steps advancing in +Z on solid grounded carriage + side skirts
   for (let i = 0; i < 2; i++) {
     const y = (i + 1) * stepRise
     const z = i * straightTread
-    addBoxPart(group, [widthM, 0.028, straightTread + 0.025], [0, y, z + straightTread * 0.5], oakMat)
-    addBoxPart(group, [widthM, stepRise, 0.018], [0, y - stepRise * 0.5, z], riserMat)
+    addBoxPart(group, [widthM, 0.028, straightTread + 0.025], [0, y - 0.014, z + straightTread * 0.5], oakMat)
+    addBoxPart(group, [widthM - 0.02, y - 0.028, straightTread], [0, (y - 0.028) * 0.5, z + straightTread * 0.5], riserMat)
   }
+  addBoxPart(group, [0.04, 2 * stepRise, 2 * straightTread], [-widthM * 0.5 + 0.02, stepRise, straightTread], oakMat, [0, 0, 0], 'ApproachLeftSkirt')
+  addBoxPart(group, [0.04, 2 * stepRise, 2 * straightTread], [widthM * 0.5 - 0.02, stepRise, straightTread], oakMat, [0, 0, 0], 'ApproachRightSkirt')
 
-  // 3-step 90-degree winder kite assembly (IRC R311.7.5.2.1: >=6" narrow end, >=10" at 12" walk line)
+  // 3-step 90-degree winder kite assembly grounded on solid extruded riser bases + inner corner newel post
   const pivotX = widthM * 0.5 + rInner
   const pivotZ = 2 * straightTread
+  const cornerPostH = 6 * stepRise + 0.14
+  addBoxPart(
+    group,
+    [rInner + 0.08, cornerPostH, rInner + 0.08],
+    [pivotX - (rInner - 0.04) * 0.5, cornerPostH * 0.5, pivotZ + (rInner - 0.04) * 0.5],
+    oakMat,
+    [0, 0, 0],
+    'WinderCornerNewelDrum',
+  )
+
   for (let w = 0; w < 3; w++) {
     const a0 = (w * Math.PI) / 6
     const a1 = ((w + 1) * Math.PI) / 6
@@ -510,6 +568,16 @@ function buildWinderWalklineCutawayGroup(): THREE.Group {
     mesh.name = `WinderTread_${w + 1}`
     group.add(mesh)
 
+    // Solid support block beneath each winder step so nothing overhangs hollow space
+    const baseDepth = (3 + w) * stepRise - 0.03
+    const baseGeom = new THREE.ExtrudeGeometry(kite, { depth: baseDepth, bevelEnabled: false })
+    baseGeom.rotateX(-Math.PI / 2)
+    baseGeom.computeVertexNormals()
+    const baseMesh = new THREE.Mesh(baseGeom, riserMat)
+    baseMesh.position.set(pivotX, 0, pivotZ)
+    baseMesh.receiveShadow = true
+    group.add(baseMesh)
+
     // Radiating riser along leading edge a0
     const ix = pivotX - rInner * Math.cos(a0)
     const iz = pivotZ + rInner * Math.sin(a0)
@@ -517,7 +585,7 @@ function buildWinderWalklineCutawayGroup(): THREE.Group {
     const oz = pivotZ + rOuter * Math.sin(a0)
     addBoxPart(
       group,
-      [widthM, stepRise, 0.018],
+      [widthM, stepRise, 0.02],
       [(ix + ox) * 0.5, (2.5 + w) * stepRise, (iz + oz) * 0.5],
       riserMat,
       [0, -Math.atan2(oz - iz, ox - ix), 0],
@@ -525,34 +593,48 @@ function buildWinderWalklineCutawayGroup(): THREE.Group {
     )
   }
 
-  // 2 exit straight steps rotated 90 deg advancing in +X
+  // 2 exit straight steps rotated 90 deg advancing in +X supported on solid box carriage + skirts
+  const zCenter = pivotZ + rInner + widthM * 0.5
+  const exitLen = 2 * straightTread
+  addBoxPart(
+    group,
+    [exitLen, 5 * stepRise, widthM - 0.04],
+    [pivotX + exitLen * 0.5, 2.5 * stepRise, zCenter],
+    riserMat,
+    [0, 0, 0],
+    'ExitSolidCarriage',
+  )
   for (let j = 0; j < 2; j++) {
     const y = (6 + j) * stepRise
     const x = pivotX + (j + 0.5) * straightTread
-    const zCenter = pivotZ + rInner + widthM * 0.5
-    addBoxPart(group, [straightTread + 0.025, 0.028, widthM], [x, y, zCenter], oakMat)
+    addBoxPart(group, [straightTread + 0.025, 0.028, widthM], [x, y - 0.014, zCenter], oakMat)
     addBoxPart(
       group,
-      [0.018, stepRise, widthM],
-      [pivotX + j * straightTread, y - stepRise * 0.5, zCenter],
+      [straightTread, stepRise, widthM - 0.04],
+      [x, y - stepRise * 0.5 - 0.014, zCenter],
       riserMat,
     )
   }
+  const exitMaxH = 7 * stepRise
+  addBoxPart(group, [exitLen, exitMaxH, 0.042], [pivotX + exitLen * 0.5, exitMaxH * 0.5, pivotZ + rInner + 0.021], oakMat, [0, 0, 0], 'ExitInnerSkirt')
+  addBoxPart(group, [exitLen, exitMaxH, 0.042], [pivotX + exitLen * 0.5, exitMaxH * 0.5, pivotZ + rOuter - 0.021], oakMat, [0, 0, 0], 'ExitOuterSkirt')
 
-  // 12" (0.3048m) IRC Walk-Line locus markers across winder turn
+  // 12" (0.3048m) IRC Walk-Line locus markers seated directly onto each discrete winder tread surface
   const walkRadius = rInner + 0.3048
-  for (let k = 0; k <= 6; k++) {
-    const ang = (k / 6) * (Math.PI / 2)
-    const wx = pivotX - walkRadius * Math.cos(ang)
-    const wz = pivotZ + walkRadius * Math.sin(ang)
-    const wy = (2.5 + (k / 6) * 3) * stepRise + 0.035
-    const marker = new THREE.Mesh(new THREE.SphereGeometry(0.024, 12, 12), walkLineMat)
-    marker.position.set(wx, wy, wz)
-    marker.name = `WalkLineMarker_${k}`
-    group.add(marker)
+  for (let w = 0; w < 3; w++) {
+    const treadTopY = (3 + w) * stepRise
+    for (const sub of [0.22, 0.5, 0.78]) {
+      const ang = ((w + sub) * Math.PI) / 6
+      const wx = pivotX - walkRadius * Math.cos(ang)
+      const wz = pivotZ + walkRadius * Math.sin(ang)
+      const marker = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.02, 16), walkLineMat)
+      marker.position.set(wx, treadTopY + 0.01, wz)
+      marker.name = `WalkLineMarker_${w}_${Math.round(sub * 100)}`
+      group.add(marker)
+    }
   }
 
-  return group
+  return outerRoot
 }
 
 function build2FGalleryWellCutawayGroup(): THREE.Group {
@@ -567,12 +649,12 @@ function build2FGalleryWellCutawayGroup(): THREE.Group {
     [-1.1, 1.6],
   ]
 
-  // Doubled LVL stairwell perimeter header & trimmers
+  // Doubled LVL stairwell perimeter header & trimmers flush beneath gallery subfloor (`y = -0.3016..0`)
   const headerGroup = buildTrimmerHeader3D({
     openingPolygon: openingPoly,
     slabThicknessM: 0.3016,
   })
-  headerGroup.position.y = -0.15
+  headerGroup.position.y = 0
   group.add(headerGroup)
 
   // Finished 2F gallery flooring nose strips around 3 sides of stairwell
@@ -793,6 +875,8 @@ export const STAIRS_CAD_CATALOG: readonly StairsCadCatalogEntry[] = Object.freez
         style: 'floating-cantilever',
         guardStyle: 'frameless-glass',
         treadSpecies: 'walnut',
+        openGuardSide: 'right',
+        wallHandrailSide: 'none',
       }).root
     },
   },
@@ -825,6 +909,8 @@ export const STAIRS_CAD_CATALOG: readonly StairsCadCatalogEntry[] = Object.freez
         style: 'poured-concrete',
         guardStyle: 'flat-bar-modern',
         treadSpecies: 'concrete',
+        openGuardSide: 'both',
+        wallHandrailSide: 'none',
       }).root
     },
   },
@@ -839,18 +925,24 @@ export const STAIRS_CAD_CATALOG: readonly StairsCadCatalogEntry[] = Object.freez
     ircCodeRef: 'IRC R312.1.2 / R312.1.3 (<4" Sphere)',
     description:
       '36" residential guardrail run with 4055 box oak newel posts, white oak 6010 plowed top rail, and 5/8" matte-black hollow iron balusters @ <3-7/8" clear spacing.',
-    dimensionsM: [2.4384, 0.9144, 0.14],
-    build: () =>
-      buildBalustradeRun3D({
+    dimensionsM: [2.4384, 0.96, 0.75],
+    build: () => {
+      const grp = buildBalustradeRun3D({
         points: [
-          [-1.2192, 0],
-          [1.2192, 0],
+          [-1.1, 0],
+          [1.0, 0],
+          [1.0, 0.65],
         ],
         heightM: 0.9144,
         guardStyle: 'square-picket',
         treadSpecies: 'white-oak',
         hasToeKick: true,
-      }),
+      })
+      const oak = getTreadMaterialForSpecies('white-oak')
+      addBoxPart(grp, [2.36, 0.042, 0.34], [-0.02, -0.021, 0], oak, [0, 0, 0], 'GalleryNosingMain')
+      addBoxPart(grp, [0.34, 0.042, 0.86], [1.0, -0.021, 0.35], oak, [0, 0, 0], 'GalleryNosingReturn')
+      return grp
+    },
   },
   {
     id: 'guard-turned-wood-colonial',
@@ -861,18 +953,24 @@ export const STAIRS_CAD_CATALOG: readonly StairsCadCatalogEntry[] = Object.freez
     ircCodeRef: 'IRC R312.1.2 / R312.1.3',
     description:
       'Traditional primed turned wood baluster system with select red oak handrail, closed shoe rail, and turned 4091 colonial starting & corner newels.',
-    dimensionsM: [2.4384, 0.9144, 0.14],
-    build: () =>
-      buildBalustradeRun3D({
+    dimensionsM: [2.4384, 0.96, 0.75],
+    build: () => {
+      const grp = buildBalustradeRun3D({
         points: [
-          [-1.2192, 0],
-          [1.2192, 0],
+          [-1.1, 0],
+          [1.0, 0],
+          [1.0, 0.65],
         ],
         heightM: 0.9144,
         guardStyle: 'turned-baluster',
         treadSpecies: 'red-oak',
         hasToeKick: true,
-      }),
+      })
+      const roak = getTreadMaterialForSpecies('red-oak')
+      addBoxPart(grp, [2.36, 0.042, 0.34], [-0.02, -0.021, 0], roak, [0, 0, 0], 'GalleryNosingMain')
+      addBoxPart(grp, [0.34, 0.042, 0.86], [1.0, -0.021, 0.35], roak, [0, 0, 0], 'GalleryNosingReturn')
+      return grp
+    },
   },
   {
     id: 'guard-stainless-cable-316',
@@ -883,18 +981,24 @@ export const STAIRS_CAD_CATALOG: readonly StairsCadCatalogEntry[] = Object.freez
     ircCodeRef: 'IRC R312.1.3 (Tensioned @ 3-1/8" OC)',
     description:
       '2x2 powder-coated steel posts with 1/8" 1x19 Type 316 marine stainless cables @ 3-1/8" OC to prevent 4" sphere passage under deflection, topped with white oak cap.',
-    dimensionsM: [2.4384, 0.9652, 0.12],
-    build: () =>
-      buildBalustradeRun3D({
+    dimensionsM: [2.3, 1.0, 0.95],
+    build: () => {
+      const grp = buildBalustradeRun3D({
         points: [
-          [-1.2192, 0],
-          [1.2192, 0],
+          [-1.05, 0],
+          [0.95, 0],
+          [0.95, 0.85],
         ],
         heightM: 0.9652,
         guardStyle: 'stainless-cable',
         treadSpecies: 'white-oak',
         hasToeKick: false,
-      }),
+      })
+      const oak = getTreadMaterialForSpecies('white-oak')
+      addBoxPart(grp, [2.26, 0.042, 0.34], [-0.02, -0.021, 0], oak, [0, 0, 0], 'GalleryNosingMain')
+      addBoxPart(grp, [0.34, 0.042, 1.06], [0.95, -0.021, 0.45], oak, [0, 0, 0], 'GalleryNosingReturn')
+      return grp
+    },
   },
   {
     id: 'guard-frameless-glass-sgp',
@@ -905,18 +1009,24 @@ export const STAIRS_CAD_CATALOG: readonly StairsCadCatalogEntry[] = Object.freez
     ircCodeRef: 'IBC 1015.3 / 2407 (42" Structural Glass Guard)',
     description:
       '42" IBC structural laminated low-iron glass guard mounted in anodized heavy aluminum base shoe with walnut top cap rail.',
-    dimensionsM: [2.4384, 1.0668, 0.12],
-    build: () =>
-      buildBalustradeRun3D({
+    dimensionsM: [2.3, 1.11, 0.95],
+    build: () => {
+      const grp = buildBalustradeRun3D({
         points: [
-          [-1.2192, 0],
-          [1.2192, 0],
+          [-1.05, 0],
+          [0.95, 0],
+          [0.95, 0.85],
         ],
         heightM: 1.0668,
         guardStyle: 'frameless-glass',
         treadSpecies: 'walnut',
         hasToeKick: false,
-      }),
+      })
+      const walnut = getTreadMaterialForSpecies('walnut')
+      addBoxPart(grp, [2.26, 0.042, 0.34], [-0.02, -0.021, 0], walnut, [0, 0, 0], 'GalleryNosingMain')
+      addBoxPart(grp, [0.34, 0.042, 1.06], [0.95, -0.021, 0.45], walnut, [0, 0, 0], 'GalleryNosingReturn')
+      return grp
+    },
   },
   {
     id: 'guard-flat-bar-modern',
@@ -927,19 +1037,24 @@ export const STAIRS_CAD_CATALOG: readonly StairsCadCatalogEntry[] = Object.freez
     ircCodeRef: 'IBC 1015.3 / 1015.4 (42" Commercial Guard)',
     description:
       'Welded architectural flat-bar steel guardrail panel with 42" IBC guard height, top & bottom channels, and L-corner return.',
-    dimensionsM: [2.0, 1.0668, 1.2],
-    build: () =>
-      buildBalustradeRun3D({
+    dimensionsM: [2.2, 1.11, 1.3],
+    build: () => {
+      const grp = buildBalustradeRun3D({
         points: [
           [-1.0, 0],
           [1.0, 0],
-          [1.0, 1.2],
+          [1.0, 1.1],
         ],
         heightM: 1.0668,
         guardStyle: 'flat-bar-modern',
         treadSpecies: 'hard-maple',
         hasToeKick: true,
-      }),
+      })
+      const conc = getTreadMaterialForSpecies('concrete')
+      addBoxPart(grp, [2.26, 0.048, 0.34], [0, -0.024, 0], conc, [0, 0, 0], 'GalleryNosingMain')
+      addBoxPart(grp, [0.34, 0.048, 1.3], [1.0, -0.024, 0.56], conc, [0, 0, 0], 'GalleryNosingReturn')
+      return grp
+    },
   },
   {
     id: 'guard-craftsman-mission',
@@ -950,18 +1065,24 @@ export const STAIRS_CAD_CATALOG: readonly StairsCadCatalogEntry[] = Object.freez
     ircCodeRef: 'IRC R312.1.2 / R312.1.3',
     description:
       'Arts & Crafts quarter-sawn white oak balustrade featuring 6x6 paneled Mission box newels, wide flat slats, and chamfered cap rail.',
-    dimensionsM: [2.4384, 0.9144, 0.16],
-    build: () =>
-      buildBalustradeRun3D({
+    dimensionsM: [2.4384, 0.96, 0.75],
+    build: () => {
+      const grp = buildBalustradeRun3D({
         points: [
-          [-1.2192, 0],
-          [1.2192, 0],
+          [-1.1, 0],
+          [1.0, 0],
+          [1.0, 0.65],
         ],
         heightM: 0.9144,
         guardStyle: 'craftsman-panel',
         treadSpecies: 'white-oak',
         hasToeKick: true,
-      }),
+      })
+      const oak = getTreadMaterialForSpecies('white-oak')
+      addBoxPart(grp, [2.36, 0.042, 0.34], [-0.02, -0.021, 0], oak, [0, 0, 0], 'GalleryNosingMain')
+      addBoxPart(grp, [0.34, 0.042, 0.86], [1.0, -0.021, 0.35], oak, [0, 0, 0], 'GalleryNosingReturn')
+      return grp
+    },
   },
 
   // ── 3. Stringers, Hardware & Millwork (6) ──────────────────────────────────
@@ -1136,12 +1257,42 @@ export const STAIRS_CAD_CATALOG: readonly StairsCadCatalogEntry[] = Object.freez
           },
         ],
       )
-      return buildArchitecturalStair3D(stairNode, nodesMap, {
+      const built = buildArchitecturalStair3D(stairNode, nodesMap, {
         style: 'oak-stringer',
         guardStyle: 'stainless-cable',
         treadSpecies: 'white-oak',
         cutawayRailSplitY: 1.524,
-      }).root
+      })
+      const ghostUpperMat = new THREE.MeshStandardMaterial({
+        color: 0x38bdf8,
+        roughness: 0.35,
+        metalness: 0.25,
+        transparent: true,
+        opacity: 0.42,
+      })
+      for (const upGrp of built.upperRailGroups) {
+        upGrp.traverse((obj) => {
+          if ((obj as THREE.Mesh).isMesh) {
+            ;(obj as THREE.Mesh).material = ghostUpperMat
+          }
+        })
+      }
+      const cutawayDatumMat = new THREE.MeshStandardMaterial({
+        color: 0x0ea5e9,
+        roughness: 0.4,
+        metalness: 0.15,
+        transparent: true,
+        opacity: 0.22,
+      })
+      addBoxPart(
+        built.root,
+        [2.65, 0.016, 3.1],
+        [0.68, 1.524, 1.5],
+        cutawayDatumMat,
+        [0, 0, 0],
+        'DollhouseCutawayDatumPlane',
+      )
+      return built.root
     },
   },
   {

@@ -44,8 +44,8 @@ const OUT_WALKTHROUGH_MP4 = path.join(ASSETS_DIR, 'demo-walkthrough.mp4')
 const OUT_GIF = path.join(ASSETS_DIR, 'demo-walkthrough.gif')
 const COPY_DIR = process.env.X_LAUNCH_COPY_DIR || ''
 
-const TEST_COUNT_LABEL = process.env.STAIRS_TEST_COUNT || '15/15'
-const ASSERTION_COUNT_LABEL = process.env.STAIRS_ASSERTIONS || '218,857'
+const TEST_COUNT_LABEL = process.env.STAIRS_TEST_COUNT || '16/16'
+const ASSERTION_COUNT_LABEL = process.env.STAIRS_ASSERTIONS || '268,800+'
 
 const FPS = 24
 const W = 1280
@@ -182,6 +182,9 @@ function computeLiveSampleMetrics() {
 }
 
 const LIVE = computeLiveSampleMetrics()
+if (LIVE.errorCount !== 0) {
+  throw new Error(`Expected 0 sample IRC audit errors before rendering video, got ${LIVE.errorCount}`)
+}
 console.log(
   `[LIVE] Sample U-Turn BOM=$${LIVE.sampleCostUsd.toFixed(2)}, Audit Errors=${LIVE.errorCount}, Tools=${LIVE.toolNames.length}`,
 )
@@ -215,17 +218,18 @@ const BEATS = [
   {
     id: '06_outro',
     script:
-      'Fifteen test suites and over two hundred eighteen thousand assertions passing, five-of-five entry boundary gates clean, and one hundred percent MIT licensed for Pascal Editor.',
+      'Sixteen test suites and over two hundred sixty-eight thousand assertions passing, five-of-five entry boundary gates clean, and one hundred percent MIT licensed for Pascal Editor.',
   },
 ]
 
-// 1. Synthesize & normalize TTS narration with retry
+// 1. Synthesize & normalize TTS narration with content-hashed cache & retry
 const TTS_VOICE = process.env.TTS_VOICE || 'en-US-AndrewMultilingualNeural'
 const beatAudios: { id: string; mp3Path: string; procPath: string; duration: number }[] = []
 for (const beat of BEATS) {
-  const mp3Path = path.join(AUDIO_DIR, `${beat.id}.mp3`)
+  const scriptKey = Bun.hash(`${TTS_VOICE}:${beat.script}`).toString(16)
+  const mp3Path = path.join(AUDIO_DIR, `${beat.id}_${scriptKey}.mp3`)
   if (!fs.existsSync(mp3Path) || fs.statSync(mp3Path).size < 1000) {
-    let lastErr: unknown = null
+    let lastErr: unknown = new Error(`TTS output missing or <1000B for ${beat.id}`)
     for (let attempt = 1; attempt <= 4; attempt++) {
       try {
         console.log(`[TTS] Synthesizing ${beat.id} (${TTS_VOICE}, attempt ${attempt})...`)
@@ -249,14 +253,15 @@ for (const beat of BEATS) {
           lastErr = null
           break
         }
+        lastErr = new Error(`TTS produced <1000B file for ${beat.id} on attempt ${attempt}`)
       } catch (err) {
         lastErr = err
-        await Bun.sleep(2000 * attempt)
       }
+      if (attempt < 4) await Bun.sleep(2000 * attempt)
     }
     if (lastErr) throw lastErr
   }
-  const procPath = path.join(PROC_AUDIO_DIR, `${beat.id}.m4a`)
+  const procPath = path.join(PROC_AUDIO_DIR, `${beat.id}_${scriptKey}.m4a`)
   runFfmpeg(
     [
       '-i',
@@ -280,10 +285,24 @@ for (const beat of BEATS) {
 
 // 2. Local static server for Three.js + 24 stair GLBs
 function resolveWithin(baseDir: string, rel: string): string | null {
-  const clean = decodeURIComponent(rel).replace(/^\/+/, '')
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(rel)
+  } catch {
+    return null
+  }
+  const clean = decoded.replace(/^\/+/, '')
   if (!clean || clean.includes('\0') || clean.includes('\\')) return null
-  const full = path.resolve(baseDir, `.${path.sep}${clean}`)
-  if (full === baseDir || !full.startsWith(baseDir + path.sep)) return null
+  let baseReal: string
+  let full: string
+  try {
+    baseReal = fs.realpathSync(baseDir)
+    const candidate = path.resolve(baseReal, `.${path.sep}${clean}`)
+    full = fs.realpathSync(candidate)
+  } catch {
+    return null
+  }
+  if (full === baseReal || !full.startsWith(baseReal + path.sep)) return null
   return full
 }
 
@@ -450,7 +469,7 @@ function turntableHtml(
     import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
     import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 
-    const ITEMS = ${JSON.stringify(items)}
+    const ITEMS = ${JSON.stringify(items).replace(/[<>\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)}
     const grid = document.getElementById('grid')
     const loader = new GLTFLoader()
     const scenes = []
@@ -486,7 +505,7 @@ function turntableHtml(
 
       const floor = new THREE.Mesh(
         new THREE.CircleGeometry(1.55, 36),
-        new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.9, metalness: 0.05, transparent: true, opacity: 0.45 }),
+        new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.9, metalness: 0.05, transparent: true, opacity: 0.45, depthWrite: false }),
       )
       floor.rotation.x = -Math.PI / 2
       floor.position.y = -0.01
@@ -495,29 +514,55 @@ function turntableHtml(
       const pivot = new THREE.Group()
       scene.add(pivot)
 
-      const gltf = await loader.loadAsync('${baseUrl}/cad/' + item.id + '.glb')
+      const gltf = await loader.loadAsync(${JSON.stringify(baseUrl)} + '/cad/' + encodeURIComponent(item.id) + '.glb')
       const root = gltf.scene
+      root.traverse((obj) => {
+        if (obj.isMesh && obj.material) {
+          for (const mat of Array.isArray(obj.material) ? obj.material : [obj.material]) {
+            if (mat && mat.transparent) mat.depthWrite = false
+          }
+        }
+      })
       const box = new THREE.Box3().setFromObject(root)
       const size = box.getSize(new THREE.Vector3())
       const center = box.getCenter(new THREE.Vector3())
       const maxDim = Math.max(size.x, size.y, size.z, 0.08)
-      const scale = 1.72 / maxDim
+      const scale = 1.55 / maxDim
       root.scale.setScalar(scale)
       root.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale)
       pivot.add(root)
 
       const scaledH = size.y * scale
-      camera.position.set(0, Math.max(0.85, scaledH * 0.72), 2.68)
-      camera.lookAt(0, scaledH * 0.42, 0)
+      const diagRadius = Math.max(
+        0.45,
+        0.5 * Math.hypot(size.x * scale, scaledH, size.z * scale),
+      )
+      const halfFovV = THREE.MathUtils.degToRad(camera.fov * 0.5)
+      const halfFovH = Math.atan(Math.tan(halfFovV) * camera.aspect)
+      const minSin = Math.sin(Math.min(halfFovV, halfFovH))
+      const camDist = (diagRadius / minSin) * 1.18
+      const elevRad = 0.42
+      const lookY = scaledH * 0.43
+      camera.position.set(
+        0,
+        lookY + Math.sin(elevRad) * camDist,
+        Math.cos(elevRad) * camDist,
+      )
+      camera.lookAt(0, lookY, 0)
       renderer.render(scene, camera)
+      renderer.getContext().finish()
       scenes.push({ renderer, scene, camera, pivot })
     }
 
-    window.__setAngle = (rad) => {
+    window.__setAngle = async (rad) => {
       for (let i = 0; i < scenes.length; i++) {
         scenes[i].pivot.rotation.y = rad + i * 0.38
         scenes[i].renderer.render(scenes[i].scene, scenes[i].camera)
+        scenes[i].renderer.getContext().finish()
       }
+      await new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      )
     }
     window.__ready = true
   </script>
@@ -603,7 +648,7 @@ function dashboardHtml(): string {
       </div>
       <div class="cert">
         <span>Sample U-Turn (${LIVE.totalSteps}R @ ${LIVE.stepRiseIn.toFixed(2)}" / ${LIVE.treadDepthIn.toFixed(2)}")</span>
-        <span>0 IRC ERRORS</span>
+        <span>${LIVE.errorCount} IRC ERRORS</span>
       </div>
     </div>
     <div class="panel">
@@ -849,6 +894,11 @@ const finalBeatClips: string[] = []
   finalBeatClips.push(mux)
 }
 
+const ffConcatLine = (p: string) => {
+  if (/[\r\n]/.test(p)) throw new Error(`Invalid newline in ffmpeg concat path: ${p}`)
+  return `file '${p.replace(/'/g, "'\\''")}'`
+}
+
 // Beat 4: 6-Up Balustrades & Simpson Hardware Turntable (60%) + 24-Model Contact Sheet (40%)
 {
   const b = beatAudios[3]!
@@ -861,7 +911,7 @@ const finalBeatClips: string[] = []
   buildClipFromTurntable('tt_hardware', d1, p1)
   buildClipFromStill(CATALOG_IMG, d2, p2, true)
   const listPath = path.join(CLIPS_DIR, `${b.id}_list.txt`)
-  fs.writeFileSync(listPath, `file '${p1}'\nfile '${p2}'\n`)
+  fs.writeFileSync(listPath, `${ffConcatLine(p1)}\n${ffConcatLine(p2)}\n`)
   runFfmpeg(['-f', 'concat', '-safe', '0', '-i', listPath, '-c', 'copy', raw], `Concat ${b.id}`)
   runFfmpeg(['-i', raw, '-i', b.procPath, '-c:v', 'copy', '-c:a', 'copy', '-shortest', mux], `Mux ${b.id}`)
   finalBeatClips.push(mux)
@@ -889,7 +939,7 @@ const finalBeatClips: string[] = []
 
 // Final concat -> pascal-stairs-x-launch.mp4 & demo-walkthrough.mp4
 const masterList = path.join(CLIPS_DIR, 'master.txt')
-fs.writeFileSync(masterList, finalBeatClips.map((p) => `file '${p}'`).join('\n') + '\n')
+fs.writeFileSync(masterList, finalBeatClips.map(ffConcatLine).join('\n') + '\n')
 runFfmpeg(
   [
     '-f',
@@ -935,7 +985,7 @@ gifParts.forEach((gp, idx) => {
   gifClips.push(out)
 })
 const gifList = path.join(CLIPS_DIR, 'gif_list.txt')
-fs.writeFileSync(gifList, gifClips.map((p) => `file '${p}'`).join('\n') + '\n')
+fs.writeFileSync(gifList, gifClips.map(ffConcatLine).join('\n') + '\n')
 const gifRaw = path.join(CLIPS_DIR, 'gif_raw.mp4')
 runFfmpeg(['-f', 'concat', '-safe', '0', '-i', gifList, '-c', 'copy', gifRaw], 'Concat GIF source')
 runFfmpeg(

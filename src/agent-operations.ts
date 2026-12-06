@@ -347,15 +347,24 @@ function handleSolveAndPlace(rawNodes: Readonly<Record<string, any>>, rawArgs: a
       ? args.name.trim()
       : `Main ${layout.toUpperCase()} Stair`
 
+  const hasSceneWalls = Object.values(nodes).some(
+    (n) => n && n.type === 'wall' && n.visible !== false,
+  )
   const openGuardSide = pickEnum<RailSideMode>(
     args.openGuardSide ?? args.railSides ?? args.railSide,
     RAIL_SIDE_MODES,
-    constructionStyle === 'poured-concrete' ? 'none' : 'right',
+    constructionStyle === 'floating-cantilever' ? 'right' : 'both',
   )
   const wallHandrailSide = pickEnum<RailSideMode>(
     args.wallHandrailSide,
     RAIL_SIDE_MODES,
-    openGuardSide === 'both' ? 'none' : openGuardSide === 'left' ? 'right' : 'left',
+    openGuardSide === 'none'
+      ? 'left'
+      : !hasSceneWalls || openGuardSide === 'both'
+        ? 'none'
+        : openGuardSide === 'left'
+          ? 'right'
+          : 'left',
   )
 
   const { levelWorldY } = buildSceneLevelElevations(nodes)

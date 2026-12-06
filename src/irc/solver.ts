@@ -1245,17 +1245,24 @@ export function autopopulateStairsScene(
     if (!hasExistingAssembly) {
       const asmId = `stairs_asm_${stairId}`
       const archetype = inferStairArchetypeFromSegments(effectiveSegments)
+      const hasSceneWalls = all.some((n) => n && n.type === 'wall' && n.visible !== false)
       const openGuardSide: RailSideMode =
         stair.railingMode === 'left' ||
         stair.railingMode === 'right' ||
         stair.railingMode === 'both' ||
         stair.railingMode === 'none'
           ? stair.railingMode
-          : constructionStyle === 'poured-concrete'
-            ? 'none'
-            : 'right'
+          : constructionStyle === 'floating-cantilever'
+            ? 'right'
+            : 'both'
       const wallHandrailSide: RailSideMode =
-        openGuardSide === 'both' ? 'none' : openGuardSide === 'left' ? 'right' : 'left'
+        openGuardSide === 'none'
+          ? 'left'
+          : !hasSceneWalls || openGuardSide === 'both'
+            ? 'none'
+            : openGuardSide === 'left'
+              ? 'right'
+              : 'left'
       const asmNode: SceneNodeLike = {
         id: asmId,
         type: 'stairs:assembly',
