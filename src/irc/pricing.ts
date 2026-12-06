@@ -21,6 +21,7 @@ import {
   STAIR_HARDWARE_CATALOG,
   STRINGER_STOCK_CATALOG,
   TREAD_SPECIES_CATALOG,
+  type RailSideMode,
   type SceneNodeLike,
   type StairCodeEdition,
   type StairConstructionStyle,
@@ -37,6 +38,7 @@ import {
 import {
   buildSceneLevelElevations,
   collectOrderedStairSegments,
+  computeStairWallBackingMap,
   computeWorldSegmentFootprints,
   sizeStairStringersAndTrimmers,
 } from './solver'
@@ -332,7 +334,7 @@ export function generateStairsBom(
       })
     }
 
-    // 3. Sloped Stair Balustrade, Newel Posts & Wall Handrail
+    // 3. Sloped Stair Balustrade, Newel Posts & Wall Handrail (per-edge wall-aware across 90/180-deg turns)
     const guardStyleKey: StairGuardStyle =
       typeof assembly?.guardStyle === 'string' &&
       Object.prototype.hasOwnProperty.call(GUARD_STYLE_CATALOG, assembly.guardStyle)
@@ -341,22 +343,42 @@ export function generateStairsBom(
     const guardSpec = GUARD_STYLE_CATALOG[guardStyleKey]
     const slopedLenFt =
       flightSegs.reduce((acc, f) => acc + Math.hypot(f.length, f.height), 0) * METERS_TO_FEET
-    const railMode =
-      typeof assembly?.openGuardSide === 'string'
+    const railMode: RailSideMode =
+      assembly?.openGuardSide === 'left' ||
+      assembly?.openGuardSide === 'right' ||
+      assembly?.openGuardSide === 'both' ||
+      assembly?.openGuardSide === 'none'
         ? assembly.openGuardSide
-        : typeof stair.railingMode === 'string'
+        : stair.railingMode === 'left' ||
+            stair.railingMode === 'right' ||
+            stair.railingMode === 'both' ||
+            stair.railingMode === 'none'
           ? stair.railingMode
           : 'both'
     const openSideFactor = railMode === 'both' ? 2 : railMode === 'none' ? 0 : 1
+    const wallMap = computeStairWallBackingMap(stair, effectiveSegments, nodes, {
+      fallbackBaseY: baseY,
+      openGuardSide: railMode,
+    })
 
-    if (openSideFactor > 0 && slopedLenFt > 0.5) {
+    const openGuardTotalLf =
+      wallMap.anyWallDetected
+        ? railMode === 'none'
+          ? 0
+          : wallMap.openGuardLinearM * METERS_TO_FEET
+        : slopedLenFt * openSideFactor
+    const newelTotalQty = wallMap.anyWallDetected
+      ? Math.max(2, wallMap.openGuardNewelCount)
+      : Math.max(2, flightSegs.length * 2 * openSideFactor)
+
+    if (openGuardTotalLf > 0.5) {
       addLine({
         sku: guardSpec.sku,
         name: guardSpec.label,
         category: 'guards-balustrades',
         csiMasterFormat: guardSpec.csiMasterFormat,
         unit: 'lf',
-        quantity: slopedLenFt * openSideFactor,
+        quantity: openGuardTotalLf,
         unitCostUsd: guardSpec.unitCostPerLfUsd,
         codeRef: 'IRC R312.1 / R311.7.8',
         nodeIds: stairNodeIds,
@@ -367,7 +389,7 @@ export function generateStairsBom(
         category: 'guards-balustrades',
         csiMasterFormat: guardSpec.csiMasterFormat,
         unit: 'ea',
-        quantity: Math.max(2, flightSegs.length * 2 * openSideFactor),
+        quantity: newelTotalQty,
         unitCostUsd: guardSpec.newelUnitCostUsd,
         codeRef: 'IRC R312.1',
         nodeIds: stairNodeIds,
@@ -386,14 +408,21 @@ export function generateStairsBom(
         : effectiveWallSide === 'both'
           ? 2
           : 1
-    if (wallRailFactor > 0 && slopedLenFt > 0.5) {
+    const wallHandrailTotalLf =
+      wallMap.anyWallDetected
+        ? assembly?.hasWallHandrail === false
+          ? 0
+          : wallMap.wallHandrailLinearM * METERS_TO_FEET
+        : slopedLenFt * wallRailFactor
+
+    if (wallHandrailTotalLf > 0.5) {
       addLine({
         sku: STAIR_HARDWARE_CATALOG.WALL_HANDRAIL_OAK.sku,
         name: STAIR_HARDWARE_CATALOG.WALL_HANDRAIL_OAK.name,
         category: 'guards-balustrades',
         csiMasterFormat: STAIR_HARDWARE_CATALOG.WALL_HANDRAIL_OAK.csiMasterFormat,
         unit: 'lf',
-        quantity: slopedLenFt * wallRailFactor,
+        quantity: wallHandrailTotalLf,
         unitCostUsd: STAIR_HARDWARE_CATALOG.WALL_HANDRAIL_OAK.unitCostPerLfUsd,
         codeRef: STAIR_HARDWARE_CATALOG.WALL_HANDRAIL_OAK.codeRef,
         nodeIds: stairNodeIds,
@@ -404,7 +433,7 @@ export function generateStairsBom(
         category: 'guards-balustrades',
         csiMasterFormat: STAIR_HARDWARE_CATALOG.WALL_HANDRAIL_BRACKET.csiMasterFormat,
         unit: 'ea',
-        quantity: Math.max(2, Math.ceil((slopedLenFt * wallRailFactor) / 4)),
+        quantity: Math.max(2, Math.ceil(wallHandrailTotalLf / 4)),
         unitCostUsd: STAIR_HARDWARE_CATALOG.WALL_HANDRAIL_BRACKET.unitCostUsd,
         codeRef: STAIR_HARDWARE_CATALOG.WALL_HANDRAIL_BRACKET.codeRef,
         nodeIds: stairNodeIds,

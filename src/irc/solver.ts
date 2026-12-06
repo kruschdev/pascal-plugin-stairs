@@ -177,6 +177,48 @@ export type AutopopulateStairsResult = {
   }
 }
 
+export type WorldWallSegment = {
+  id: string
+  start: Vec2
+  end: Vec2
+  thickness: number
+  bottomY: number
+  topY: number
+}
+
+export type EdgeWallHit = {
+  backed: boolean
+  clearGapM: number
+  wallId?: string
+}
+
+export type SegmentWallBacking = {
+  segmentId: string
+  segmentType: string
+  left: EdgeWallHit
+  right: EdgeWallHit
+  back: EdgeWallHit
+}
+
+export type StairWallBackingOptions = {
+  maxClearGapM?: number
+  minClearGapM?: number
+  minCoverageRatio?: number
+  fallbackBaseY?: number
+  openGuardSide?: RailSideMode
+  segmentTransforms?: ReadonlyArray<{ position: Vec3; rotation: number }>
+}
+
+export type StairWallBackingMap = {
+  anyWallDetected: boolean
+  segments: SegmentWallBacking[]
+  openGuardLinearM: number
+  wallHandrailLinearM: number
+  openGuardNewelCount: number
+  inferredOpenGuardSide: RailSideMode
+  inferredWallHandrailSide: RailSideMode
+}
+
 /**
  * Canonical `@pascal-app/core` stair XZ rotation:
  * positive `angle` rotates local `+Z` toward world `+X` (matches Three.js `group.rotation.y = angle`).
@@ -1129,6 +1171,440 @@ function polygonsOverlap2D(a: ReadonlyArray<Vec2>, b: ReadonlyArray<Vec2>): bool
 }
 
 /**
+ * Extract world-space `WallNode` segments with vertical `[bottomY, topY]` bounds across all levels.
+ */
+export function collectWorldWallSegments(
+  nodes: Readonly<Record<string, any>>,
+  fallbackBaseY = 0,
+): WorldWallSegment[] {
+  const all = Object.values(nodes ?? {})
+  const { levelWorldY } = buildSceneLevelElevations(nodes)
+  const out: WorldWallSegment[] = []
+
+  for (const w of all) {
+    if (!w || w.type !== 'wall' || w.visible === false) continue
+    if (!Array.isArray(w.start) || !Array.isArray(w.end)) continue
+    const x0 = finiteOr(w.start[0], Number.NaN)
+    const z0 = finiteOr(w.start[1], Number.NaN)
+    const x1 = finiteOr(w.end[0], Number.NaN)
+    const z1 = finiteOr(w.end[1], Number.NaN)
+    if (!Number.isFinite(x0) || !Number.isFinite(z0) || !Number.isFinite(x1) || !Number.isFinite(z1)) {
+      continue
+    }
+    if (Math.hypot(x1 - x0, z1 - z0) < 0.06) continue
+
+    const wLevelId = resolveNodeLevelId(w as SceneNodeLike, nodes as Record<string, SceneNodeLike>)
+    const lvlY = wLevelId && levelWorldY.has(wLevelId) ? levelWorldY.get(wLevelId)! : fallbackBaseY
+    const posY = Array.isArray(w.position) ? finiteOr(w.position[1], 0) : 0
+    const bottomY = lvlY + posY
+    const height = Math.max(0.4, finiteOr(w.height, 2.7432))
+    const thickness = Math.max(0.06, finiteOr(w.thickness, 0.15))
+
+    out.push({
+      id: typeof w.id === 'string' && w.id.length > 0 ? w.id : 'wall',
+      start: [x0, z0],
+      end: [x1, z1],
+      thickness,
+      bottomY,
+      topY: bottomY + height,
+    })
+  }
+  return out
+}
+
+/**
+ * Test whether a world-space horizontal/sloped edge `p0 -> p1` with unit-ish `outwardNormal`
+ * (`+N` pointing away from the stair/opening toward an adjacent wall) is backed by one or more
+ * parallel `WallNode`s within `maxClearGapM` (`default = 0.24m`, `~9.5"`).
+ */
+export function isWorldEdgeWallBacked(
+  p0: Vec2,
+  p1: Vec2,
+  outwardNormal: Vec2,
+  y0: number,
+  y1: number,
+  walls: ReadonlyArray<WorldWallSegment>,
+  opts: {
+    maxClearGapM?: number
+    minClearGapM?: number
+    minCoverageRatio?: number
+    requireGuardHeightAboveBaseM?: number
+  } = {},
+): EdgeWallHit {
+  const dx = p1[0] - p0[0]
+  const dz = p1[1] - p0[1]
+  const edgeLen = Math.hypot(dx, dz)
+  const nLen = Math.hypot(outwardNormal[0], outwardNormal[1])
+  if (!Number.isFinite(edgeLen) || edgeLen < 0.03 || !Number.isFinite(nLen) || nLen < 1e-6) {
+    return { backed: false, clearGapM: Number.POSITIVE_INFINITY }
+  }
+
+  const tx = dx / edgeLen
+  const tz = dz / edgeLen
+  const nx = outwardNormal[0] / nLen
+  const nz = outwardNormal[1] / nLen
+
+  const maxClearGapM = finiteOr(opts.maxClearGapM, 0.24)
+  const minClearGapM = finiteOr(opts.minClearGapM, -0.14)
+  const minCoverageRatio = Math.max(0.15, Math.min(0.95, finiteOr(opts.minCoverageRatio, 0.5)))
+
+  const segLoY = Math.min(y0, y1)
+  const segHiY = Math.max(y0, y1)
+  const segMidY = 0.5 * (segLoY + segHiY)
+  const minWallTopY =
+    opts.requireGuardHeightAboveBaseM !== undefined
+      ? segLoY + opts.requireGuardHeightAboveBaseM
+      : Math.max(segLoY + 0.75, segMidY + 0.45)
+
+  const intervals: Array<{ lo: number; hi: number; clearGapM: number; wallId: string }> = []
+
+  for (const w of walls) {
+    if (w.bottomY > segHiY + 0.2 || w.topY < minWallTopY) continue
+
+    const wx = w.end[0] - w.start[0]
+    const wz = w.end[1] - w.start[1]
+    const wLen = Math.hypot(wx, wz)
+    if (wLen < 0.06) continue
+    const wtx = wx / wLen
+    const wtz = wz / wLen
+
+    const absDot = Math.abs(tx * wtx + tz * wtz)
+    if (absDot < 0.92) continue
+
+    const s0 = (w.start[0] - p0[0]) * tx + (w.start[1] - p0[1]) * tz
+    const s1 = (w.end[0] - p0[0]) * tx + (w.end[1] - p0[1]) * tz
+    const lo = Math.max(0, Math.min(s0, s1))
+    const hi = Math.min(edgeLen, Math.max(s0, s1))
+    if (hi - lo <= 0.02) continue
+
+    const d0 = (w.start[0] - p0[0]) * nx + (w.start[1] - p0[1]) * nz
+    const d1 = (w.end[0] - p0[0]) * nx + (w.end[1] - p0[1]) * nz
+    const ds = s1 - s0
+    const dLo = Math.abs(ds) > 1e-6 ? d0 + ((lo - s0) / ds) * (d1 - d0) : d0
+    const dHi = Math.abs(ds) > 1e-6 ? d0 + ((hi - s0) / ds) * (d1 - d0) : d1
+    if (Math.abs(dHi - dLo) > 0.2) continue
+
+    const centerDist = 0.5 * (dLo + dHi)
+    if (centerDist < -0.08) continue
+
+    const clearGapM = centerDist - w.thickness * 0.5
+    if (clearGapM < minClearGapM || clearGapM > maxClearGapM) continue
+
+    intervals.push({ lo, hi, clearGapM, wallId: w.id })
+  }
+
+  if (intervals.length === 0) {
+    return { backed: false, clearGapM: Number.POSITIVE_INFINITY }
+  }
+
+  intervals.sort((a, b) => a.lo - b.lo)
+  let coveredLen = 0
+  let curLo = intervals[0]!.lo
+  let curHi = intervals[0]!.hi
+  let bestGap = intervals[0]!.clearGapM
+  let bestWallId = intervals[0]!.wallId
+
+  for (let i = 1; i < intervals.length; i++) {
+    const it = intervals[i]!
+    if (it.clearGapM < bestGap) {
+      bestGap = it.clearGapM
+      bestWallId = it.wallId
+    }
+    if (it.lo <= curHi + 0.05) {
+      curHi = Math.max(curHi, it.hi)
+    } else {
+      coveredLen += curHi - curLo
+      curLo = it.lo
+      curHi = it.hi
+    }
+  }
+  coveredLen += curHi - curLo
+
+  const requiredCoverage = Math.min(edgeLen * 0.85, Math.max(0.035, edgeLen * minCoverageRatio))
+  if (coveredLen + 1e-4 < requiredCoverage) {
+    return { backed: false, clearGapM: Number.POSITIVE_INFINITY }
+  }
+
+  return {
+    backed: true,
+    clearGapM: round4(bestGap),
+    wallId: bestWallId,
+  }
+}
+
+/**
+ * Compute per-segment (`left`, `right`, `back`) wall-backing across straight, 90-deg L-turn,
+ * 180-deg U-turn, and 90-deg winder stairs so any walled flight, landing, or winder outer edge
+ * receives a Type I graspable wall handrail (`IRC R311.7.8`) instead of a redundant open guardrail.
+ */
+export function computeStairWallBackingMap(
+  stair: Record<string, any>,
+  segments: ReadonlyArray<Record<string, any>>,
+  nodes: Readonly<Record<string, any>>,
+  opts: StairWallBackingOptions = {},
+): StairWallBackingMap {
+  const fallbackBaseY = finiteOr(opts.fallbackBaseY, 0)
+  const walls = collectWorldWallSegments(nodes, fallbackBaseY)
+
+  const { levelWorldY } = buildSceneLevelElevations(nodes)
+  const stairLevelId = resolveNodeLevelId(
+    stair as SceneNodeLike,
+    nodes as Record<string, SceneNodeLike>,
+  )
+  const baseY =
+    stairLevelId && levelWorldY.has(stairLevelId) ? levelWorldY.get(stairLevelId)! : fallbackBaseY
+
+  const rawPos = Array.isArray(stair?.position) ? stair.position : [0, 0, 0]
+  const stairPos: Vec3 = [
+    finiteOr(rawPos[0], 0),
+    finiteOr(rawPos[1], 0),
+    finiteOr(rawPos[2], 0),
+  ]
+  const stairRot = finiteOr(stair?.rotation, 0)
+  const transforms = opts.segmentTransforms ?? computeSegmentTransforms(segments)
+
+  const toWorldXZ = (
+    tf: { position: Vec3; rotation: number },
+    lx: number,
+    lz: number,
+  ): Vec2 => {
+    const [sx, sz] = rotateStairXZ(lx, lz, tf.rotation)
+    const [wx, , wz] = stairLocalToWorld(
+      stairPos,
+      stairRot,
+      baseY,
+      tf.position[0] + sx,
+      0,
+      tf.position[2] + sz,
+    )
+    return [wx, wz]
+  }
+
+  const segResults: SegmentWallBacking[] = []
+  let anyWallDetected = false
+  let openGuardLinearM = 0
+  let wallHandrailLinearM = 0
+  let openGuardNewelCount = 0
+  let leftOpenCount = 0
+  let rightOpenCount = 0
+  let leftWallCount = 0
+  let rightWallCount = 0
+
+  const edgeOpts = {
+    maxClearGapM: opts.maxClearGapM,
+    minClearGapM: opts.minClearGapM,
+    minCoverageRatio: opts.minCoverageRatio,
+  }
+
+  for (let idx = 0; idx < segments.length; idx++) {
+    const seg = segments[idx]
+    if (!seg) continue
+    const nextSeg = idx + 1 < segments.length ? segments[idx + 1] : undefined
+    const tf = transforms[idx] ?? { position: [0, 0, 0] as Vec3, rotation: 0 }
+    const worldRot = stairRot + tf.rotation
+    const w = Math.max(0.1, finiteOr(seg.width ?? stair?.width, 1.0))
+    const len = Math.max(0.05, finiteOr(seg.length, 1.0))
+    const h = Math.max(0, finiteOr(seg.height, 0))
+    const segType = typeof seg.segmentType === 'string' ? seg.segmentType : 'stair'
+    const y0 = baseY + stairPos[1] + tf.position[1]
+    const y1 = y0 + (segType === 'landing' ? 0 : h)
+
+    const leftHit: EdgeWallHit =
+      walls.length > 0
+        ? isWorldEdgeWallBacked(
+            toWorldXZ(tf, w / 2, 0),
+            toWorldXZ(tf, w / 2, len),
+            rotateStairXZ(1, 0, worldRot),
+            y0,
+            y1,
+            walls,
+            edgeOpts,
+          )
+        : { backed: false, clearGapM: Number.POSITIVE_INFINITY }
+
+    const rightHit: EdgeWallHit =
+      walls.length > 0
+        ? isWorldEdgeWallBacked(
+            toWorldXZ(tf, -w / 2, 0),
+            toWorldXZ(tf, -w / 2, len),
+            rotateStairXZ(-1, 0, worldRot),
+            y0,
+            y1,
+            walls,
+            edgeOpts,
+          )
+        : { backed: false, clearGapM: Number.POSITIVE_INFINITY }
+
+    const backHit: EdgeWallHit =
+      walls.length > 0
+        ? isWorldEdgeWallBacked(
+            toWorldXZ(tf, -w / 2, len),
+            toWorldXZ(tf, w / 2, len),
+            rotateStairXZ(0, 1, worldRot),
+            y0,
+            y1,
+            walls,
+            edgeOpts,
+          )
+        : { backed: false, clearGapM: Number.POSITIVE_INFINITY }
+
+    const leftConnected = nextSeg?.attachmentSide === 'left'
+    const rightConnected = nextSeg?.attachmentSide === 'right'
+    const frontConnected = nextSeg === undefined || nextSeg.attachmentSide === 'front'
+    const requestedOpen = opts.openGuardSide ?? 'both'
+    const allowOpenL = requestedOpen === 'left' || requestedOpen === 'both'
+    const allowOpenR = requestedOpen === 'right' || requestedOpen === 'both'
+
+    if (segType === 'landing' || h < 0.02) {
+      if (!leftConnected) {
+        if (leftHit.backed) {
+          anyWallDetected = true
+          wallHandrailLinearM += len
+          leftWallCount += 1
+        } else {
+          leftOpenCount += 1
+          if (allowOpenL) {
+            openGuardLinearM += len
+            openGuardNewelCount += 1
+          }
+        }
+      }
+      if (!rightConnected) {
+        if (rightHit.backed) {
+          anyWallDetected = true
+          wallHandrailLinearM += len
+          rightWallCount += 1
+        } else {
+          rightOpenCount += 1
+          if (allowOpenR) {
+            openGuardLinearM += len
+            openGuardNewelCount += 1
+          }
+        }
+      }
+      if (!frontConnected) {
+        if (backHit.backed) {
+          anyWallDetected = true
+          wallHandrailLinearM += w
+        } else {
+          const allowOpenBack =
+            requestedOpen === 'both' ||
+            (requestedOpen === 'right' &&
+              (nextSeg?.attachmentSide === 'left' || seg.attachmentSide === 'right')) ||
+            (requestedOpen === 'left' &&
+              (nextSeg?.attachmentSide === 'right' || seg.attachmentSide === 'left'))
+          if (allowOpenBack) {
+            openGuardLinearM += w
+            openGuardNewelCount += 1
+          }
+        }
+      }
+    } else if (segType === 'winder') {
+      const turnDir: 'left' | 'right' =
+        seg.turnDirection === 'left' || seg.turnDirection === 'right'
+          ? seg.turnDirection
+          : nextSeg?.attachmentSide === 'left'
+            ? 'left'
+            : 'right'
+      const outerSideHit = turnDir === 'left' ? rightHit : leftHit
+      const innerSideHit = turnDir === 'left' ? leftHit : rightHit
+      const allowOuterOpen = turnDir === 'left' ? allowOpenR : allowOpenL
+      const allowInnerOpen = turnDir === 'left' ? allowOpenL : allowOpenR
+      const slopedSideM = Math.hypot(w, h * 0.55)
+      const slopedBackM = Math.hypot(w, h * 0.45)
+
+      if (outerSideHit.backed) {
+        anyWallDetected = true
+        wallHandrailLinearM += slopedSideM
+        if (turnDir === 'left') rightWallCount += 1
+        else leftWallCount += 1
+      } else {
+        if (turnDir === 'left') rightOpenCount += 1
+        else leftOpenCount += 1
+        if (allowOuterOpen) {
+          openGuardLinearM += slopedSideM
+          openGuardNewelCount += 2
+        }
+      }
+
+      if (backHit.backed) {
+        anyWallDetected = true
+        wallHandrailLinearM += slopedBackM
+      } else if (allowOuterOpen) {
+        openGuardLinearM += slopedBackM
+        openGuardNewelCount += 1
+      }
+
+      if (!innerSideHit.backed) {
+        if (turnDir === 'left') leftOpenCount += 1
+        else rightOpenCount += 1
+        if (allowInnerOpen) openGuardNewelCount += 1
+      } else {
+        anyWallDetected = true
+        if (turnDir === 'left') leftWallCount += 1
+        else rightWallCount += 1
+      }
+    } else {
+      const slopedLen = Math.hypot(len, h)
+      if (leftHit.backed) {
+        anyWallDetected = true
+        wallHandrailLinearM += slopedLen
+        leftWallCount += 1
+      } else {
+        leftOpenCount += 1
+        if (allowOpenL) {
+          openGuardLinearM += slopedLen
+          openGuardNewelCount += 2
+        }
+      }
+      if (rightHit.backed) {
+        anyWallDetected = true
+        wallHandrailLinearM += slopedLen
+        rightWallCount += 1
+      } else {
+        rightOpenCount += 1
+        if (allowOpenR) {
+          openGuardLinearM += slopedLen
+          openGuardNewelCount += 2
+        }
+      }
+    }
+
+    segResults.push({
+      segmentId: typeof seg.id === 'string' && seg.id.length > 0 ? seg.id : `seg_${idx}`,
+      segmentType: segType,
+      left: leftHit,
+      right: rightHit,
+      back: backHit,
+    })
+  }
+
+  let inferredOpenGuardSide: RailSideMode = 'both'
+  let inferredWallHandrailSide: RailSideMode = 'none'
+  if (anyWallDetected) {
+    if (leftOpenCount > 0 && rightOpenCount > 0) inferredOpenGuardSide = 'both'
+    else if (leftOpenCount > 0) inferredOpenGuardSide = 'left'
+    else if (rightOpenCount > 0) inferredOpenGuardSide = 'right'
+    else inferredOpenGuardSide = 'none'
+
+    if (leftWallCount > 0 && rightWallCount > 0) inferredWallHandrailSide = 'both'
+    else if (leftWallCount > 0) inferredWallHandrailSide = 'left'
+    else if (rightWallCount > 0) inferredWallHandrailSide = 'right'
+    else inferredWallHandrailSide = 'none'
+  }
+
+  return {
+    anyWallDetected,
+    segments: segResults,
+    openGuardLinearM: round4(openGuardLinearM),
+    wallHandrailLinearM: round4(wallHandrailLinearM),
+    openGuardNewelCount,
+    inferredOpenGuardSide,
+    inferredWallHandrailSide,
+  }
+}
+
+/**
  * Deterministically populate `stairs:assembly`, `stairs:trimmer-header`, `stairs:guardrail`,
  * and upper-level `SlabNode.holes` cutouts for every visible `StairNode` in a Pascal scene.
  */
@@ -1235,6 +1711,10 @@ export function autopopulateStairsScene(
         defaultStock === '2x12' || defaultStock === '2x10' ? undefined : defaultStock,
     })
 
+    const wallMap = computeStairWallBackingMap(stair, effectiveSegments, nodes, {
+      fallbackBaseY: baseY,
+    })
+
     const hasExistingAssembly = all.some(
       (n) =>
         n &&
@@ -1246,17 +1726,28 @@ export function autopopulateStairsScene(
       const asmId = `stairs_asm_${stairId}`
       const archetype = inferStairArchetypeFromSegments(effectiveSegments)
       const hasSceneWalls = all.some((n) => n && n.type === 'wall' && n.visible !== false)
-      const openGuardSide: RailSideMode =
+      const explicitSingleSideMode =
         stair.railingMode === 'left' ||
         stair.railingMode === 'right' ||
-        stair.railingMode === 'both' ||
         stair.railingMode === 'none'
-          ? stair.railingMode
-          : constructionStyle === 'floating-cantilever'
-            ? 'right'
-            : 'both'
-      const wallHandrailSide: RailSideMode =
-        openGuardSide === 'none'
+          ? (stair.railingMode as RailSideMode)
+          : undefined
+      const openGuardSide: RailSideMode = explicitSingleSideMode
+        ? explicitSingleSideMode
+        : wallMap.anyWallDetected
+          ? wallMap.inferredOpenGuardSide
+          : stair.railingMode === 'both'
+            ? 'both'
+            : constructionStyle === 'floating-cantilever'
+              ? 'right'
+              : 'both'
+      const wallHandrailSide: RailSideMode = wallMap.anyWallDetected
+        ? wallMap.inferredWallHandrailSide !== 'none'
+          ? wallMap.inferredWallHandrailSide
+          : openGuardSide === 'none'
+            ? 'left'
+            : 'none'
+        : openGuardSide === 'none'
           ? 'left'
           : !hasSceneWalls || openGuardSide === 'both'
             ? 'none'
@@ -1426,33 +1917,66 @@ export function autopopulateStairsScene(
               exitEdgeIdx = idx
             }
           })
-          const orderedPoints: Vec2[] = []
+          const upperWalls = collectWorldWallSegments(nodes, upperY)
+          const guardRuns: Vec2[][] = []
+          let currentRun: Vec2[] = []
           for (let k = 1; k <= 3; k++) {
             const e = edges[(exitEdgeIdx + k) % 4]!
-            if (orderedPoints.length === 0) orderedPoints.push(e.p0)
-            orderedPoints.push(e.p1)
+            const edgeBacked =
+              upperWalls.length > 0 &&
+              isWorldEdgeWallBacked(
+                e.p0,
+                e.p1,
+                [e.nx, e.nz],
+                upperY,
+                upperY,
+                upperWalls,
+                {
+                  maxClearGapM: 0.26,
+                  minCoverageRatio: 0.55,
+                  requireGuardHeightAboveBaseM: 0.85,
+                },
+              ).backed
+            if (edgeBacked) {
+              if (currentRun.length >= 2) {
+                guardRuns.push(currentRun)
+              }
+              currentRun = []
+              continue
+            }
+            if (currentRun.length === 0) currentRun.push(e.p0)
+            currentRun.push(e.p1)
+          }
+          if (currentRun.length >= 2) {
+            guardRuns.push(currentRun)
           }
 
-          const grdNode: SceneNodeLike = {
-            id: grdId,
-            type: 'stairs:guardrail',
-            name: `${String(stair.name ?? 'Stair')} 2F Well Gallery Guardrail`,
-            parentId: upperLevelId,
-            levelId: upperLevelId,
-            visible: true,
-            stairId,
-            codeEdition,
-            guardStyle,
-            treadSpecies,
-            elevationY: 0,
-            heightM: round4(limits.minGuardHeightM),
-            maxOpeningM: round4(3.75 * INCH_M),
-            hasToeKick: false,
-            points: orderedPoints,
-          }
-          createdNodes.push(grdNode)
-          addLevelChild(upperLevelId, grdId)
-          guardrailsCreated += 1
+          guardRuns.forEach((orderedPoints, runIdx) => {
+            const runNodeId = runIdx === 0 ? grdId : `${grdId}_${runIdx + 1}`
+            const grdNode: SceneNodeLike = {
+              id: runNodeId,
+              type: 'stairs:guardrail',
+              name:
+                guardRuns.length > 1
+                  ? `${String(stair.name ?? 'Stair')} 2F Well Gallery Guardrail (${runIdx + 1})`
+                  : `${String(stair.name ?? 'Stair')} 2F Well Gallery Guardrail`,
+              parentId: upperLevelId,
+              levelId: upperLevelId,
+              visible: true,
+              stairId,
+              codeEdition,
+              guardStyle,
+              treadSpecies,
+              elevationY: 0,
+              heightM: round4(limits.minGuardHeightM),
+              maxOpeningM: round4(3.75 * INCH_M),
+              hasToeKick: false,
+              points: orderedPoints,
+            }
+            createdNodes.push(grdNode)
+            addLevelChild(upperLevelId, runNodeId)
+            guardrailsCreated += 1
+          })
         }
       }
     }

@@ -22,6 +22,7 @@ import {
   buildSceneLevelElevations,
   buildStairsPascalBom,
   collectOrderedStairSegments,
+  computeStairWallBackingMap,
   computeStairwellOpening,
   computeWorldSegmentFootprints,
   finiteOr,
@@ -350,21 +351,15 @@ function handleSolveAndPlace(rawNodes: Readonly<Record<string, any>>, rawArgs: a
   const hasSceneWalls = Object.values(nodes).some(
     (n) => n && n.type === 'wall' && n.visible !== false,
   )
-  const openGuardSide = pickEnum<RailSideMode>(
+  const hasExplicitOpenGuardArg =
+    args.openGuardSide !== undefined ||
+    args.railSides !== undefined ||
+    args.railSide !== undefined
+  const hasExplicitWallHandrailArg = args.wallHandrailSide !== undefined
+  const prelimOpenGuardSide = pickEnum<RailSideMode>(
     args.openGuardSide ?? args.railSides ?? args.railSide,
     RAIL_SIDE_MODES,
     constructionStyle === 'floating-cantilever' ? 'right' : 'both',
-  )
-  const wallHandrailSide = pickEnum<RailSideMode>(
-    args.wallHandrailSide,
-    RAIL_SIDE_MODES,
-    openGuardSide === 'none'
-      ? 'left'
-      : !hasSceneWalls || openGuardSide === 'both'
-        ? 'none'
-        : openGuardSide === 'left'
-          ? 'right'
-          : 'left',
   )
 
   const { levelWorldY } = buildSceneLevelElevations(nodes)
@@ -381,9 +376,43 @@ function handleSolveAndPlace(rawNodes: Readonly<Record<string, any>>, rawArgs: a
     position,
     rotation,
     baseElevationY: lowerY,
-    railingMode: openGuardSide,
+    railingMode: prelimOpenGuardSide,
     codeEdition,
   })
+
+  const wallMap = hasSceneWalls
+    ? computeStairWallBackingMap(
+        {
+          ...plan.stair,
+          parentId: lowerLevelId,
+          levelId: lowerLevelId,
+        },
+        plan.segments,
+        nodes,
+        { fallbackBaseY: lowerY },
+      )
+    : null
+
+  const openGuardSide: RailSideMode = hasExplicitOpenGuardArg
+    ? prelimOpenGuardSide
+    : wallMap?.anyWallDetected
+      ? wallMap.inferredOpenGuardSide
+      : prelimOpenGuardSide
+  const wallHandrailSide: RailSideMode = hasExplicitWallHandrailArg
+    ? pickEnum<RailSideMode>(args.wallHandrailSide, RAIL_SIDE_MODES, 'none')
+    : wallMap?.anyWallDetected
+      ? wallMap.inferredWallHandrailSide !== 'none'
+        ? wallMap.inferredWallHandrailSide
+        : openGuardSide === 'none'
+          ? 'left'
+          : 'none'
+      : openGuardSide === 'none'
+        ? 'left'
+        : !hasSceneWalls || openGuardSide === 'both'
+          ? 'none'
+          : openGuardSide === 'left'
+            ? 'right'
+            : 'left'
 
   const usedIds = new Set<string>()
   const stairId = makeUniqueId('stair', nodes, usedIds)
@@ -449,6 +478,7 @@ function handleSolveAndPlace(rawNodes: Readonly<Record<string, any>>, rawArgs: a
     guardStyle,
     treadSpecies,
     stringerStock,
+    railingMode: openGuardSide,
     children: segIds,
   }
   createdNodes.unshift(stairNode)
@@ -488,7 +518,8 @@ function handleSolveAndPlace(rawNodes: Readonly<Record<string, any>>, rawArgs: a
       stringerStock === '2x12' || stringerStock === '2x10' || stringerStock === 'lvl-1.75x11.875',
     openGuardSide,
     wallHandrailSide,
-    hasWallHandrail: wallHandrailSide !== 'none',
+    hasWallHandrail:
+      wallHandrailSide !== 'none' || Boolean(wallMap && wallMap.wallHandrailLinearM > 0.05),
     railSide: openGuardSide,
     handrailHeightM,
     guardHeightM: limits.minGuardHeightM,

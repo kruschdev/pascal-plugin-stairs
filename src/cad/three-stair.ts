@@ -12,6 +12,7 @@
  */
 
 import * as THREE from 'three'
+import { computeStairWallBackingMap } from '../irc/solver'
 import {
   INCH_M,
   finiteOr,
@@ -205,6 +206,10 @@ export interface BuildArchitecturalStairOptions {
   cutawayRailSplitY?: number
   /** Render Simpson connectors & detailed millwork trims (default `true`) */
   renderDetailedMillwork?: boolean
+  /** Auto-detect adjacent `WallNode`s on flights, 90°/180° landings, and winders to mount wall handrails instead of open guards (default `true`) */
+  detectSceneWalls?: boolean
+  /** Max signed clear gap (m) from stair outer edge to `WallNode` interior face for wall-handrail mounting (default `0.24`) */
+  wallDetectionMaxGapM?: number
   /** Optional custom material overrides */
   treadMaterial?: THREE.Material
   riserMaterial?: THREE.Material
@@ -577,23 +582,30 @@ function addStyledGuardSpan(
   }
 }
 
-function buildWallBracketUnit(wallDirX: number, pool: StairsMaterialPool): THREE.Group {
+function buildWallBracketUnit(standoffM: number, pool: StairsMaterialPool): THREE.Group {
   const g = new THREE.Group()
-  const dir = wallDirX >= 0 ? 1 : -1
+  const effStandoff = Math.max(0.044, standoffM)
 
+  // Canonical local orientation: `+Z` points outward from handrail centerline into the wall face
   const rosette = new THREE.Mesh(
     new THREE.CylinderGeometry(0.032, 0.032, 0.008, 14),
     pool.castBronze,
   )
-  rosette.rotation.z = Math.PI / 2
-  rosette.position.set(dir * 0.052, -0.048, 0)
+  rosette.rotation.x = Math.PI / 2
+  rosette.position.set(0, -0.048, effStandoff - 0.004)
   g.add(rosette)
 
-  const armHoriz = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.012, 0.014), pool.castBronze)
-  armHoriz.position.set(dir * 0.026, -0.048, 0)
+  const armHoriz = new THREE.Mesh(
+    new THREE.BoxGeometry(0.014, 0.012, effStandoff),
+    pool.castBronze,
+  )
+  armHoriz.position.set(0, -0.048, effStandoff * 0.5)
   g.add(armHoriz)
 
-  const armStem = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.007, 0.048, 10), pool.castBronze)
+  const armStem = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.006, 0.007, 0.048, 10),
+    pool.castBronze,
+  )
   armStem.position.set(0, -0.024, 0)
   g.add(armStem)
 
@@ -605,15 +617,18 @@ function addWallHandrailSpan(
   pStart: THREE.Vector3,
   pEnd: THREE.Vector3,
   handrailHeightM: number,
-  wallDirX: number,
+  wallNx: number,
+  wallNz: number,
+  standoffM: number,
   treadMat: THREE.Material,
   pool: StairsMaterialPool,
   returnStart: boolean,
   returnEnd: boolean,
   overrideRailMat?: THREE.Material,
 ): void {
+  const spanLen = pStart.distanceTo(pEnd)
+  if (!Number.isFinite(spanLen) || spanLen < 0.022) return
   const horizLen = Math.hypot(pEnd.x - pStart.x, pEnd.z - pStart.z)
-  if (!Number.isFinite(horizLen) || horizLen < 0.06) return
 
   const railMat = overrideRailMat ?? treadMat
   const topA = pStart.clone().add(new THREE.Vector3(0, handrailHeightM, 0))
@@ -622,34 +637,55 @@ function addWallHandrailSpan(
   // Type I 1-3/4" (0.0445m) graspable cylindrical handrail (IRC R311.7.8.5)
   addOrientedBar(parent, topA, topB, 0.0445, 0.0445, railMat, true)
 
-  const dir = wallDirX >= 0 ? 1 : -1
+  // Mitered spherical elbow caps at endpoints for seamless 90° turns, pitch transitions, and wall returns (IRC R311.7.8.4)
+  const elbowGeo = new THREE.SphereGeometry(0.0224, 12, 10)
+  const capA = new THREE.Mesh(elbowGeo, railMat)
+  capA.position.copy(topA)
+  capA.castShadow = true
+  parent.add(capA)
+  const capB = new THREE.Mesh(elbowGeo, railMat)
+  capB.position.copy(topB)
+  capB.castShadow = true
+  parent.add(capB)
+
+  const nMag = Math.hypot(wallNx, wallNz)
+  const nx = nMag > 1e-5 ? wallNx / nMag : 1
+  const nz = nMag > 1e-5 ? wallNz / nMag : 0
+  const effStandoff = Math.max(0.044, standoffM)
+  const wallRotY = Math.atan2(nx, nz)
+  const upAxis = new THREE.Vector3(0, 1, 0)
+  const normalVec = new THREE.Vector3(nx, 0, nz)
+
   if (returnStart) {
-    const wallPtA = topA.clone().add(new THREE.Vector3(dir * 0.056, 0, 0))
+    const wallPtA = topA.clone().add(new THREE.Vector3(nx * effStandoff, 0, nz * effStandoff))
     addOrientedBar(parent, topA, wallPtA, 0.0445, 0.0445, railMat, true)
     const escA = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.008, 14), pool.castBronze)
-    escA.rotation.z = Math.PI / 2
-    escA.position.copy(wallPtA)
+    escA.quaternion.setFromUnitVectors(upAxis, normalVec)
+    escA.position.set(wallPtA.x - nx * 0.004, wallPtA.y, wallPtA.z - nz * 0.004)
     parent.add(escA)
   }
   if (returnEnd) {
-    const wallPtB = topB.clone().add(new THREE.Vector3(dir * 0.056, 0, 0))
+    const wallPtB = topB.clone().add(new THREE.Vector3(nx * effStandoff, 0, nz * effStandoff))
     addOrientedBar(parent, topB, wallPtB, 0.0445, 0.0445, railMat, true)
     const escB = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.008, 14), pool.castBronze)
-    escB.rotation.z = Math.PI / 2
-    escB.position.copy(wallPtB)
+    escB.quaternion.setFromUnitVectors(upAxis, normalVec)
+    escB.position.set(wallPtB.x - nx * 0.004, wallPtB.y, wallPtB.z - nz * 0.004)
     parent.add(escB)
   }
 
-  const bracketCount = Math.max(2, Math.ceil(horizLen / 1.15) + 1)
-  for (let i = 0; i < bracketCount; i++) {
-    const t = bracketCount === 1 ? 0.5 : 0.08 + (0.84 * i) / (bracketCount - 1)
-    const brk = buildWallBracketUnit(dir, pool)
-    brk.position.set(
-      topA.x + (topB.x - topA.x) * t,
-      topA.y + (topB.y - topA.y) * t,
-      topA.z + (topB.z - topA.z) * t,
-    )
-    parent.add(brk)
+  if (horizLen >= 0.18) {
+    const bracketCount = horizLen < 0.45 ? 1 : Math.max(2, Math.ceil(horizLen / 1.15) + 1)
+    for (let i = 0; i < bracketCount; i++) {
+      const t = bracketCount === 1 ? 0.5 : 0.08 + (0.84 * i) / (bracketCount - 1)
+      const brk = buildWallBracketUnit(effStandoff, pool)
+      brk.rotation.y = wallRotY
+      brk.position.set(
+        topA.x + (topB.x - topA.x) * t,
+        topA.y + (topB.y - topA.y) * t,
+        topA.z + (topB.z - topA.z) * t,
+      )
+      parent.add(brk)
+    }
   }
 }
 
@@ -666,7 +702,8 @@ function addCutawayAwareRail(
   railH: number,
   isOpenGuard: boolean,
   guardStyle: StairGuardStyle,
-  wallDirX: number,
+  wallNx: number,
+  wallNz: number,
   treadMat: THREE.Material,
   pool: StairsMaterialPool,
   overrideRailMat: THREE.Material | undefined,
@@ -676,6 +713,7 @@ function addCutawayAwareRail(
   startPostDropM = 0,
   endPostDropM = 0,
   stepCountHint = 0,
+  wallStandoffM = 0.056,
 ): void {
   const absBaseStart = segBaseLocalY + y0
   const absBaseEnd = segBaseLocalY + y1
@@ -712,7 +750,9 @@ function addCutawayAwareRail(
         p0,
         p1,
         railH,
-        wallDirX,
+        wallNx,
+        wallNz,
+        wallStandoffM,
         treadMat,
         pool,
         wantStartPost,
@@ -767,13 +807,13 @@ function addCutawayAwareRail(
   const midY = y0 + dy * tSplit
   const midZ = z0 + (z1 - z0) * tSplit
 
-  // Lower span terminates into a shared mid-flight cutaway post so 1F mode never leaves open cables
+  // Lower span terminates into a shared mid-flight cutaway post for open guards, or a clean spherical cap for wall handrails
   emitSpan(
     segGroup,
     new THREE.Vector3(x0, y0, z0),
     new THREE.Vector3(midX, midY, midZ),
     includeStartPost,
-    true,
+    isOpenGuard,
     startPostDropM,
     0,
     0,
@@ -1087,21 +1127,189 @@ export function buildArchitecturalStair3D(
         ? (stair.railSideMode as RailSideMode)
         : undefined
 
-  const openSide: RailSideMode =
-    opts.openGuardSide ??
-    (asm?.openGuardSide as RailSideMode | undefined) ??
-    rawStairRailMode ??
-    (style === 'floating-cantilever' ? 'right' : 'both')
-
-  // Never synthesize floating wall-mounted handrails in mid-air unless explicitly requested
+  // Never synthesize floating wall-mounted handrails in mid-air unless backed by a WallNode or explicitly requested
   const wallSide: RailSideMode =
     opts.wallHandrailSide ??
     (asm?.wallHandrailSide as RailSideMode | undefined) ??
     'none'
 
+  const explicitOpenSide =
+    opts.openGuardSide ??
+    (asm?.openGuardSide as RailSideMode | undefined) ??
+    rawStairRailMode
+
+  const openSide: RailSideMode =
+    explicitOpenSide ??
+    (wallSide === 'left'
+      ? 'right'
+      : wallSide === 'right'
+        ? 'left'
+        : wallSide === 'both'
+          ? 'none'
+          : style === 'floating-cantilever'
+            ? 'right'
+            : 'both')
+
   const detailedMillwork = opts.renderDetailedMillwork ?? (asm?.renderDetailedMillwork !== false)
   const isOpenTreadNoSkirt = style === 'mono-steel' || style === 'floating-cantilever'
   const edgeInset = isOpenTreadNoSkirt ? 0.042 : 0.026
+  const wallInset = 0.062
+
+  const wallMap =
+    opts.detectSceneWalls !== false
+      ? computeStairWallBackingMap(
+          stair,
+          segList as unknown as ReadonlyArray<Record<string, unknown>>,
+          allNodes,
+          {
+            fallbackBaseY: levelY,
+            maxClearGapM: opts.wallDetectionMaxGapM ?? 0.24,
+            segmentTransforms: transforms,
+          },
+        )
+      : null
+  const hasWallNodes = Boolean(wallMap?.anyWallDetected)
+  const allowWallRails = opts.wallHandrailSide !== 'none' && asm?.hasWallHandrail !== false
+
+  const standoffFromHit = (hit?: { backed: boolean; clearGapM: number }): number =>
+    hit?.backed ? Math.max(0.044, Math.min(0.3, wallInset + Math.max(0, hit.clearGapM))) : 0.056
+
+  type SegEdgeRailPlan = {
+    openLeft: boolean
+    openRight: boolean
+    openBack: boolean
+    wallLeft: boolean
+    wallRight: boolean
+    wallBack: boolean
+    innerWinderOpen: boolean
+    standoffLeftM: number
+    standoffRightM: number
+    standoffBackM: number
+  }
+
+  const segRailPlans: SegEdgeRailPlan[] = segList.map((seg, idx) => {
+    const nextSeg = idx + 1 < segList.length ? segList[idx + 1] : undefined
+    const sw = wallMap?.segments[idx]
+    const h = seg.height
+
+    if (seg.segmentType === 'landing' || h < 0.02) {
+      const leftConnected = nextSeg?.attachmentSide === 'left'
+      const rightConnected = nextSeg?.attachmentSide === 'right'
+      const frontConnected = nextSeg === undefined || nextSeg.attachmentSide === 'front'
+
+      const wallLeft =
+        !leftConnected &&
+        allowWallRails &&
+        (Boolean(sw?.left.backed) || (!hasWallNodes && (wallSide === 'left' || wallSide === 'both')))
+      const wallRight =
+        !rightConnected &&
+        allowWallRails &&
+        (Boolean(sw?.right.backed) || (!hasWallNodes && (wallSide === 'right' || wallSide === 'both')))
+      const explicitWallBack =
+        !hasWallNodes &&
+        (wallSide === 'both' ||
+          (wallSide === 'left' &&
+            (nextSeg?.attachmentSide === 'right' || seg.attachmentSide === 'left')) ||
+          (wallSide === 'right' &&
+            (nextSeg?.attachmentSide === 'left' || seg.attachmentSide === 'right')))
+      const wallBack =
+        !frontConnected && allowWallRails && (Boolean(sw?.back.backed) || explicitWallBack)
+
+      const openLeft =
+        !leftConnected &&
+        !sw?.left.backed &&
+        !wallLeft &&
+        (openSide === 'left' || openSide === 'both')
+      const openRight =
+        !rightConnected &&
+        !sw?.right.backed &&
+        !wallRight &&
+        (openSide === 'right' || openSide === 'both')
+      const wantOpenBackByMode =
+        openSide === 'both' ||
+        (openSide === 'right' &&
+          (nextSeg?.attachmentSide === 'left' || seg.attachmentSide === 'right')) ||
+        (openSide === 'left' &&
+          (nextSeg?.attachmentSide === 'right' || seg.attachmentSide === 'left'))
+      const openBack =
+        !frontConnected && !sw?.back.backed && !wallBack && wantOpenBackByMode
+
+      return {
+        openLeft,
+        openRight,
+        openBack,
+        wallLeft,
+        wallRight,
+        wallBack,
+        innerWinderOpen: false,
+        standoffLeftM: standoffFromHit(sw?.left),
+        standoffRightM: standoffFromHit(sw?.right),
+        standoffBackM: standoffFromHit(sw?.back),
+      }
+    }
+
+    if (seg.segmentType === 'winder') {
+      const turnDir: 'left' | 'right' =
+        seg.turnDirection ?? (nextSeg?.attachmentSide === 'left' ? 'left' : 'right')
+      const outerSideHit = turnDir === 'left' ? sw?.right : sw?.left
+      const innerSideHit = turnDir === 'left' ? sw?.left : sw?.right
+      const explicitOuterWall =
+        !hasWallNodes &&
+        (wallSide === 'both' ||
+          (turnDir === 'left' && wallSide === 'right') ||
+          (turnDir === 'right' && wallSide === 'left'))
+      const explicitOuterOpen =
+        openSide === 'both' ||
+        (turnDir === 'left' && openSide === 'right') ||
+        (turnDir === 'right' && openSide === 'left')
+
+      const wallOuterSide =
+        allowWallRails && (Boolean(outerSideHit?.backed) || explicitOuterWall)
+      const wallBack = allowWallRails && (Boolean(sw?.back.backed) || explicitOuterWall)
+      const openOuterSide = !outerSideHit?.backed && !wallOuterSide && explicitOuterOpen
+      const openBack = !sw?.back.backed && !wallBack && explicitOuterOpen
+      const innerWinderOpen =
+        !innerSideHit?.backed &&
+        (openSide === 'both' ||
+          (turnDir === 'left' && openSide === 'left') ||
+          (turnDir === 'right' && openSide === 'right'))
+
+      return {
+        openLeft: turnDir === 'right' ? openOuterSide : false,
+        openRight: turnDir === 'left' ? openOuterSide : false,
+        openBack,
+        wallLeft: turnDir === 'right' ? wallOuterSide : false,
+        wallRight: turnDir === 'left' ? wallOuterSide : false,
+        wallBack,
+        innerWinderOpen,
+        standoffLeftM: standoffFromHit(sw?.left),
+        standoffRightM: standoffFromHit(sw?.right),
+        standoffBackM: standoffFromHit(sw?.back),
+      }
+    }
+
+    const wallLeft =
+      allowWallRails &&
+      (Boolean(sw?.left.backed) || (!hasWallNodes && (wallSide === 'left' || wallSide === 'both')))
+    const wallRight =
+      allowWallRails &&
+      (Boolean(sw?.right.backed) || (!hasWallNodes && (wallSide === 'right' || wallSide === 'both')))
+    const openLeft = !sw?.left.backed && !wallLeft && (openSide === 'left' || openSide === 'both')
+    const openRight = !sw?.right.backed && !wallRight && (openSide === 'right' || openSide === 'both')
+
+    return {
+      openLeft,
+      openRight,
+      openBack: false,
+      wallLeft,
+      wallRight,
+      wallBack: false,
+      innerWinderOpen: false,
+      standoffLeftM: standoffFromHit(sw?.left),
+      standoffRightM: standoffFromHit(sw?.right),
+      standoffBackM: 0.056,
+    }
+  })
 
   const upperRailGroups: THREE.Group[] = []
   let sampleRiseM = totalRiseM / Math.max(1, totalSteps)
@@ -1112,6 +1320,9 @@ export function buildArchitecturalStair3D(
     if (!seg) continue
     const prevSeg = idx > 0 ? segList[idx - 1] : undefined
     const nextSeg = idx + 1 < segList.length ? segList[idx + 1] : undefined
+    const curPlan = segRailPlans[idx]!
+    const prevPlan = idx > 0 ? segRailPlans[idx - 1] : undefined
+    const nextPlan = idx + 1 < segRailPlans.length ? segRailPlans[idx + 1] : undefined
     const tf = transforms[idx] ?? { position: [0, 0, 0], rotation: 0 }
 
     const segGrp = new THREE.Group()
@@ -1146,20 +1357,13 @@ export function buildArchitecturalStair3D(
       topDeck.receiveShadow = true
       segGrp.add(topDeck)
 
-      // Exact zero-gap perimeter guardrails across L-turns, U-turn half-landings, and straight landings
+      // Exact zero-gap perimeter guardrails & continuous 90/180-deg wall handrails across L-turns, U-turns, and straight landings
       const leftConnected = nextSeg?.attachmentSide === 'left'
       const rightConnected = nextSeg?.attachmentSide === 'right'
-      const frontConnected = nextSeg === undefined || nextSeg.attachmentSide === 'front'
 
-      const guardLeft = !leftConnected && (openSide === 'left' || openSide === 'both')
-      const guardRight = !rightConnected && (openSide === 'right' || openSide === 'both')
-      const guardBack =
-        !frontConnected &&
-        (openSide === 'both' ||
-          (openSide === 'right' &&
-            (nextSeg?.attachmentSide === 'left' || seg.attachmentSide === 'right')) ||
-          (openSide === 'left' &&
-            (nextSeg?.attachmentSide === 'right' || seg.attachmentSide === 'left')))
+      const guardLeft = curPlan.openLeft
+      const guardRight = curPlan.openRight
+      const guardBack = curPlan.openBack
 
       const xL = w / 2 - edgeInset
       const xR = -(w / 2 - edgeInset)
@@ -1169,21 +1373,13 @@ export function buildArchitecturalStair3D(
       const zN = Math.max(zS + 0.08, len - edgeInset)
 
       const nextFlightOuterOnLeft =
-        leftConnected &&
-        nextSeg?.segmentType === 'stair' &&
-        (openSide === 'right' || openSide === 'both')
+        leftConnected && nextSeg?.segmentType === 'stair' && Boolean(nextPlan?.openRight)
       const nextFlightOuterOnRight =
-        rightConnected &&
-        nextSeg?.segmentType === 'stair' &&
-        (openSide === 'left' || openSide === 'both')
+        rightConnected && nextSeg?.segmentType === 'stair' && Boolean(nextPlan?.openLeft)
       const nextLandingOnLeft =
-        leftConnected &&
-        nextSeg?.segmentType === 'landing' &&
-        (openSide === 'right' || openSide === 'both')
+        leftConnected && nextSeg?.segmentType === 'landing' && Boolean(nextPlan?.openRight)
       const nextLandingOnRight =
-        rightConnected &&
-        nextSeg?.segmentType === 'landing' &&
-        (openSide === 'left' || openSide === 'both')
+        rightConnected && nextSeg?.segmentType === 'landing' && Boolean(nextPlan?.openLeft)
 
       if (guardLeft) {
         addCutawayAwareRail(
@@ -1200,12 +1396,13 @@ export function buildArchitecturalStair3D(
           true,
           guardStyle,
           1,
+          0,
           treadMat,
           pool,
           opts.railingMaterial,
           upperRailGroups,
           true,
-          !(nextSeg?.segmentType === 'stair' && nextSeg.attachmentSide === 'front'),
+          !(nextSeg?.segmentType === 'stair' && nextSeg.attachmentSide === 'front' && nextPlan?.openLeft),
         )
       }
       if (guardRight) {
@@ -1223,12 +1420,13 @@ export function buildArchitecturalStair3D(
           true,
           guardStyle,
           -1,
+          0,
           treadMat,
           pool,
           opts.railingMaterial,
           upperRailGroups,
           true,
-          !(nextSeg?.segmentType === 'stair' && nextSeg.attachmentSide === 'front'),
+          !(nextSeg?.segmentType === 'stair' && nextSeg.attachmentSide === 'front' && nextPlan?.openRight),
         )
       }
       if (guardBack) {
@@ -1245,6 +1443,7 @@ export function buildArchitecturalStair3D(
           guardH,
           true,
           guardStyle,
+          0,
           1,
           treadMat,
           pool,
@@ -1255,12 +1454,158 @@ export function buildArchitecturalStair3D(
         )
       }
 
+      // Graspable Type I wall handrails on walled landing edges (Left `+X`, Right `-X`, Back `+Z`)
+      const xWallL = w / 2 - wallInset
+      const xWallR = -(w / 2 - wallInset)
+      if (curPlan.wallLeft) {
+        const prevFrontL = seg.attachmentSide === 'front' && Boolean(prevPlan?.wallLeft)
+        const prevRightBackL = seg.attachmentSide === 'right' && Boolean(prevPlan?.wallBack)
+        const zWL0 = prevRightBackL ? 0 : wallInset
+        const retStartL = !prevFrontL && !prevRightBackL
+
+        const nextFrontL = nextSeg?.attachmentSide === 'front' && Boolean(nextPlan?.wallLeft)
+        const zWL1 =
+          nextFrontL && nextSeg?.segmentType === 'landing'
+            ? len
+            : Math.max(zWL0 + 0.025, len - wallInset)
+        const retEndL = !nextFrontL && !curPlan.wallBack
+
+        addCutawayAwareRail(
+          segGrp,
+          tf.position[1],
+          splitLocalY,
+          xWallL,
+          0,
+          zWL0,
+          xWallL,
+          0,
+          zWL1,
+          handH,
+          false,
+          guardStyle,
+          1,
+          0,
+          treadMat,
+          pool,
+          opts.railingMaterial,
+          upperRailGroups,
+          retStartL,
+          retEndL,
+          0,
+          0,
+          0,
+          curPlan.standoffLeftM,
+        )
+      }
+      if (curPlan.wallRight) {
+        const prevFrontR = seg.attachmentSide === 'front' && Boolean(prevPlan?.wallRight)
+        const prevLeftBackR = seg.attachmentSide === 'left' && Boolean(prevPlan?.wallBack)
+        const zWR0 = prevLeftBackR ? 0 : wallInset
+        const retStartR = !prevFrontR && !prevLeftBackR
+
+        const nextFrontR = nextSeg?.attachmentSide === 'front' && Boolean(nextPlan?.wallRight)
+        const zWR1 =
+          nextFrontR && nextSeg?.segmentType === 'landing'
+            ? len
+            : Math.max(zWR0 + 0.025, len - wallInset)
+        const retEndR = !nextFrontR && !curPlan.wallBack
+
+        addCutawayAwareRail(
+          segGrp,
+          tf.position[1],
+          splitLocalY,
+          xWallR,
+          0,
+          zWR0,
+          xWallR,
+          0,
+          zWR1,
+          handH,
+          false,
+          guardStyle,
+          -1,
+          0,
+          treadMat,
+          pool,
+          opts.railingMaterial,
+          upperRailGroups,
+          retStartR,
+          retEndR,
+          0,
+          0,
+          0,
+          curPlan.standoffRightM,
+        )
+      }
+      if (curPlan.wallBack) {
+        const zWBack = Math.max(wallInset, len - wallInset)
+        const rightMeetsLanding =
+          rightConnected && nextSeg?.segmentType === 'landing' && Boolean(nextPlan?.wallLeft)
+        const rightMeetsFlight =
+          rightConnected &&
+          (nextSeg?.segmentType === 'stair' || nextSeg?.segmentType === 'winder') &&
+          Boolean(nextPlan?.wallLeft)
+        const xWB0 = rightMeetsLanding ? -w / 2 : xWallR
+        const retStartB = !rightMeetsLanding && !rightMeetsFlight && !curPlan.wallRight
+
+        const leftMeetsLanding =
+          leftConnected && nextSeg?.segmentType === 'landing' && Boolean(nextPlan?.wallRight)
+        const leftMeetsFlight =
+          leftConnected &&
+          (nextSeg?.segmentType === 'stair' || nextSeg?.segmentType === 'winder') &&
+          Boolean(nextPlan?.wallRight)
+        const xWB1 = leftMeetsLanding ? w / 2 : xWallL
+        const retEndB = !leftMeetsLanding && !leftMeetsFlight && !curPlan.wallLeft
+
+        addCutawayAwareRail(
+          segGrp,
+          tf.position[1],
+          splitLocalY,
+          xWB0,
+          0,
+          zWBack,
+          xWB1,
+          0,
+          zWBack,
+          handH,
+          false,
+          guardStyle,
+          0,
+          1,
+          treadMat,
+          pool,
+          opts.railingMaterial,
+          upperRailGroups,
+          retStartB,
+          retEndB,
+          0,
+          0,
+          0,
+          curPlan.standoffBackM,
+        )
+      }
+
       // Close U-turn inner stairwell gap between Flight 1 inner newel and Flight 2 inner newel
+      const swCur = wallMap?.segments[idx]
+      const innerTurnaroundOpen =
+        seg.attachmentSide === 'left'
+          ? !swCur?.left.backed &&
+            (curPlan.openLeft ||
+              Boolean(prevPlan?.openLeft) ||
+              Boolean(nextPlan?.openLeft) ||
+              openSide === 'left' ||
+              openSide === 'both')
+          : !swCur?.right.backed &&
+            (curPlan.openRight ||
+              Boolean(prevPlan?.openRight) ||
+              Boolean(nextPlan?.openRight) ||
+              openSide === 'right' ||
+              openSide === 'both')
       if (
         isSideAttachedLanding &&
         nextSeg?.segmentType === 'stair' &&
         len > nextSeg.width + 0.02 &&
-        openSide === 'both'
+        innerTurnaroundOpen
       ) {
         const innerX = seg.attachmentSide === 'left' ? xL : xR
         const gapSpanZ = len - nextSeg.width + edgeInset
@@ -1316,17 +1661,19 @@ export function buildArchitecturalStair3D(
         soffitMat,
         underStairSoffit !== 'none',
       )
-      // Outer winder box perimeter guardrails along the two non-exit skirts
+      // Outer winder box perimeter guardrails OR continuous wall handrails along the two non-exit skirts
       const sign = turnDir === 'left' ? 1 : -1
       const outerX = -sign * (w / 2 - edgeInset)
       const innerPivotX = sign * (w / 2 - edgeInset)
       const backZ = w - edgeInset
       const wStepRise = h / Math.max(1, seg.stepCount)
-      const wantOuterWinderGuard =
-        openSide === 'both' ||
-        (turnDir === 'left' && openSide === 'right') ||
-        (turnDir === 'right' && openSide === 'left')
-      if (wantOuterWinderGuard) {
+
+      const openOuterSide = turnDir === 'left' ? curPlan.openRight : curPlan.openLeft
+      const wallOuterSide = turnDir === 'left' ? curPlan.wallRight : curPlan.wallLeft
+      const outerSideStandoff =
+        turnDir === 'left' ? curPlan.standoffRightM : curPlan.standoffLeftM
+
+      if (openOuterSide) {
         addCutawayAwareRail(
           segGrp,
           tf.position[1],
@@ -1341,6 +1688,7 @@ export function buildArchitecturalStair3D(
           true,
           guardStyle,
           -sign,
+          0,
           treadMat,
           pool,
           opts.railingMaterial,
@@ -1350,6 +1698,8 @@ export function buildArchitecturalStair3D(
           wStepRise,
           0,
         )
+      }
+      if (curPlan.openBack) {
         addCutawayAwareRail(
           segGrp,
           tf.position[1],
@@ -1363,16 +1713,84 @@ export function buildArchitecturalStair3D(
           guardH,
           true,
           guardStyle,
+          0,
           1,
           treadMat,
           pool,
           opts.railingMaterial,
           upperRailGroups,
-          false,
-          !(nextSeg?.segmentType === 'stair'),
+          !openOuterSide,
+          !(nextSeg?.segmentType === 'stair' && (turnDir === 'left' ? nextPlan?.openRight : nextPlan?.openLeft)),
         )
       }
-      if (openSide === 'both') {
+
+      const outerWallX = -sign * (w / 2 - wallInset)
+      const innerWallX = sign * (w / 2 - wallInset)
+      const backWallZ = w - wallInset
+      if (wallOuterSide) {
+        const prevContinuesOuter =
+          seg.attachmentSide === 'front' &&
+          Boolean(turnDir === 'left' ? prevPlan?.wallRight : prevPlan?.wallLeft)
+        addCutawayAwareRail(
+          segGrp,
+          tf.position[1],
+          splitLocalY,
+          outerWallX,
+          prevContinuesOuter ? 0 : wStepRise,
+          prevContinuesOuter ? wallInset : Math.max(0.04, edgeInset),
+          outerWallX,
+          h * 0.55,
+          backWallZ,
+          handH,
+          false,
+          guardStyle,
+          -sign,
+          0,
+          treadMat,
+          pool,
+          opts.railingMaterial,
+          upperRailGroups,
+          !prevContinuesOuter,
+          !curPlan.wallBack,
+          0,
+          0,
+          0,
+          outerSideStandoff,
+        )
+      }
+      if (curPlan.wallBack) {
+        const nextContinuesBack =
+          nextSeg !== undefined &&
+          Boolean(turnDir === 'left' ? nextPlan?.wallRight : nextPlan?.wallLeft)
+        addCutawayAwareRail(
+          segGrp,
+          tf.position[1],
+          splitLocalY,
+          outerWallX,
+          h * 0.55,
+          backWallZ,
+          innerWallX,
+          h,
+          backWallZ,
+          handH,
+          false,
+          guardStyle,
+          0,
+          1,
+          treadMat,
+          pool,
+          opts.railingMaterial,
+          upperRailGroups,
+          !wallOuterSide,
+          !nextContinuesBack,
+          0,
+          0,
+          0,
+          curPlan.standoffBackM,
+        )
+      }
+
+      if (curPlan.innerWinderOpen) {
         const innerTurnPost = buildNewelPostMesh(
           guardStyle,
           h + guardH + 0.04,
@@ -1473,8 +1891,15 @@ export function buildArchitecturalStair3D(
         segGrp.add(tread)
       }
     } else if (style === 'floating-cantilever') {
-      // Concealed heavy steel ledger on opposite side of open guard + cantilevered 2-1/2" thick hardwood box treads
-      const ledgerSideSign = openSide === 'left' ? -1 : 1
+      // Concealed heavy steel ledger on walled side (or opposite side of open guard) + cantilevered 2-1/2" thick hardwood box treads
+      const ledgerSideSign =
+        curPlan.wallRight && !curPlan.wallLeft
+          ? -1
+          : curPlan.wallLeft && !curPlan.wallRight
+            ? 1
+            : openSide === 'left'
+              ? -1
+              : 1
       const ledgerX = ledgerSideSign * (w / 2 - 0.018)
 
       const pLed0 = new THREE.Vector3(ledgerX, stepRise * 0.5, 0.04)
@@ -1633,6 +2058,7 @@ export function buildArchitecturalStair3D(
 
     // Flight open guardrails & graspable wall handrails with zero-gap landing & floor transitions
     const afterLanding = idx + 2 < segList.length ? segList[idx + 2] : undefined
+    const afterLandingPlan = idx + 2 < segRailPlans.length ? segRailPlans[idx + 2] : undefined
     const prevIsLanding = prevSeg?.segmentType === 'landing'
     const prevIsWinder = prevSeg?.segmentType === 'winder'
     const nextIsLanding =
@@ -1657,12 +2083,18 @@ export function buildArchitecturalStair3D(
 
     const leftEndOwnedByLanding =
       nextIsLanding &&
-      (afterLanding?.attachmentSide !== 'left' || afterLanding.segmentType === 'stair')
+      (Boolean(nextPlan?.openLeft) ||
+        (afterLanding?.attachmentSide === 'left' &&
+          afterLanding.segmentType === 'stair' &&
+          Boolean(afterLandingPlan?.openLeft)))
     const rightEndOwnedByLanding =
       nextIsLanding &&
-      (afterLanding?.attachmentSide !== 'right' || afterLanding.segmentType === 'stair')
+      (Boolean(nextPlan?.openRight) ||
+        (afterLanding?.attachmentSide === 'right' &&
+          afterLanding.segmentType === 'stair' &&
+          Boolean(afterLandingPlan?.openRight)))
 
-    if (openSide === 'left' || openSide === 'both') {
+    if (curPlan.openLeft) {
       addCutawayAwareRail(
         segGrp,
         tf.position[1],
@@ -1677,6 +2109,7 @@ export function buildArchitecturalStair3D(
         true,
         guardStyle,
         1,
+        0,
         treadMat,
         pool,
         opts.railingMaterial,
@@ -1688,7 +2121,7 @@ export function buildArchitecturalStair3D(
         steps,
       )
     }
-    if (openSide === 'right' || openSide === 'both') {
+    if (curPlan.openRight) {
       addCutawayAwareRail(
         segGrp,
         tf.position[1],
@@ -1703,6 +2136,7 @@ export function buildArchitecturalStair3D(
         true,
         guardStyle,
         -1,
+        0,
         treadMat,
         pool,
         opts.railingMaterial,
@@ -1714,46 +2148,146 @@ export function buildArchitecturalStair3D(
         steps,
       )
     }
-    if (wallSide === 'left' || wallSide === 'both') {
+    if (curPlan.wallLeft) {
+      const xWallL = w / 2 - wallInset
+      const prevWallContinuesL =
+        (prevIsLanding &&
+          ((seg.attachmentSide === 'front' && Boolean(prevPlan?.wallLeft)) ||
+            (seg.attachmentSide === 'right' && Boolean(prevPlan?.wallBack)))) ||
+        (prevIsWinder &&
+          ((seg.attachmentSide === 'right' && Boolean(prevPlan?.wallBack)) ||
+            (seg.attachmentSide === 'front' && Boolean(prevPlan?.wallLeft))))
+      const nextWallContinuesL =
+        (nextSeg?.segmentType === 'landing' || nextSeg?.segmentType === 'winder') &&
+        nextSeg.attachmentSide === 'front' &&
+        Boolean(nextPlan?.wallLeft)
+      const zWLStart = Math.max(0.04, zRailStart)
+      const zWLEnd = nextWallContinuesL ? len + wallInset : Math.min(len - 0.04, zRailEnd)
+
+      if (prevWallContinuesL) {
+        addCutawayAwareRail(
+          segGrp,
+          tf.position[1],
+          splitLocalY,
+          xWallL,
+          0,
+          -wallInset,
+          xWallL,
+          yRailStart,
+          zWLStart,
+          handH,
+          false,
+          guardStyle,
+          1,
+          0,
+          treadMat,
+          pool,
+          opts.railingMaterial,
+          upperRailGroups,
+          false,
+          false,
+          0,
+          0,
+          0,
+          curPlan.standoffLeftM,
+        )
+      }
       addCutawayAwareRail(
         segGrp,
         tf.position[1],
         splitLocalY,
-        w / 2 - 0.062,
+        xWallL,
         yRailStart,
-        Math.max(0.04, zRailStart),
-        w / 2 - 0.062,
+        zWLStart,
+        xWallL,
         yRailEnd,
-        Math.min(len - 0.04, zRailEnd),
+        zWLEnd,
         handH,
         false,
         guardStyle,
         1,
+        0,
         treadMat,
         pool,
         opts.railingMaterial,
         upperRailGroups,
+        !prevWallContinuesL,
+        !nextWallContinuesL,
+        0,
+        0,
+        0,
+        curPlan.standoffLeftM,
       )
     }
-    if (wallSide === 'right' || wallSide === 'both') {
+    if (curPlan.wallRight) {
+      const xWallR = -(w / 2 - wallInset)
+      const prevWallContinuesR =
+        (prevIsLanding &&
+          ((seg.attachmentSide === 'front' && Boolean(prevPlan?.wallRight)) ||
+            (seg.attachmentSide === 'left' && Boolean(prevPlan?.wallBack)))) ||
+        (prevIsWinder &&
+          ((seg.attachmentSide === 'left' && Boolean(prevPlan?.wallBack)) ||
+            (seg.attachmentSide === 'front' && Boolean(prevPlan?.wallRight))))
+      const nextWallContinuesR =
+        (nextSeg?.segmentType === 'landing' || nextSeg?.segmentType === 'winder') &&
+        nextSeg.attachmentSide === 'front' &&
+        Boolean(nextPlan?.wallRight)
+      const zWRStart = Math.max(0.04, zRailStart)
+      const zWREnd = nextWallContinuesR ? len + wallInset : Math.min(len - 0.04, zRailEnd)
+
+      if (prevWallContinuesR) {
+        addCutawayAwareRail(
+          segGrp,
+          tf.position[1],
+          splitLocalY,
+          xWallR,
+          0,
+          -wallInset,
+          xWallR,
+          yRailStart,
+          zWRStart,
+          handH,
+          false,
+          guardStyle,
+          -1,
+          0,
+          treadMat,
+          pool,
+          opts.railingMaterial,
+          upperRailGroups,
+          false,
+          false,
+          0,
+          0,
+          0,
+          curPlan.standoffRightM,
+        )
+      }
       addCutawayAwareRail(
         segGrp,
         tf.position[1],
         splitLocalY,
-        -(w / 2 - 0.062),
+        xWallR,
         yRailStart,
-        Math.max(0.04, zRailStart),
-        -(w / 2 - 0.062),
+        zWRStart,
+        xWallR,
         yRailEnd,
-        Math.min(len - 0.04, zRailEnd),
+        zWREnd,
         handH,
         false,
         guardStyle,
         -1,
+        0,
         treadMat,
         pool,
         opts.railingMaterial,
         upperRailGroups,
+        !prevWallContinuesR,
+        !nextWallContinuesR,
+        0,
+        0,
+        0,
+        curPlan.standoffRightM,
       )
     }
 

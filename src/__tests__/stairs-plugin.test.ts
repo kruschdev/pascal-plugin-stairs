@@ -10,9 +10,11 @@ import {
   buildStairsPascalBom,
   computeRoofSegmentPolygon2D,
   computeSegmentTransforms,
+  computeStairWallBackingMap,
   computeStairwellOpening,
   generateStairsBom,
   generateStairsSchedulePack,
+  isWorldEdgeWallBacked,
   rotateStairXZ,
   sizeStairStringersAndTrimmers,
   solveStairGeometry,
@@ -888,19 +890,18 @@ describe('@kruschdev/pascal-plugin-stairs — /audit-fix Regression Suite (AF-01
     expect(typeof baseLine.identity.sku).toBe('string')
   })
 
-  test('3D Grounding & Turn-Clearance Gate: zero floating meshes across all 24 CAD models + solved L/U/winder turns', () => {
-    // Exact OBB + triangle surface sampling so diagonal rails neither fake overlap via coarse AABBs nor suffer sample gaps
-    type SampledMesh = {
-      name: string
-      pts: THREE.Vector3[]
-      worldBox: THREE.Box3
-      isExactLocalObb: boolean
-      localBox: THREE.Box3
-      invWorld: THREE.Matrix4
-      maxScale: number
-    }
+  // Exact OBB + triangle surface sampling so diagonal rails neither fake overlap via coarse AABBs nor suffer sample gaps
+  type SampledMesh = {
+    name: string
+    pts: THREE.Vector3[]
+    worldBox: THREE.Box3
+    isExactLocalObb: boolean
+    localBox: THREE.Box3
+    invWorld: THREE.Matrix4
+    maxScale: number
+  }
 
-    function buildSampledMesh(mesh: THREE.Mesh): SampledMesh | null {
+  function buildSampledMesh(mesh: THREE.Mesh): SampledMesh | null {
       const geom = mesh.geometry
       geom.computeBoundingBox()
       const lb = geom.boundingBox
@@ -1077,6 +1078,7 @@ describe('@kruschdev/pascal-plugin-stairs — /audit-fix Regression Suite (AF-01
       return { meshCount: meshes.length, componentCount: comps.length, isolatedSample }
     }
 
+  test('3D Grounding & Turn-Clearance Gate: zero floating meshes across all 24 CAD models + solved L/U/winder turns', () => {
     // 1. Every single one of the 24 catalog models must be 1 single grounded structural component
     for (const entry of STAIRS_CAD_CATALOG) {
       const grp = entry.build()
@@ -1254,5 +1256,359 @@ describe('@kruschdev/pascal-plugin-stairs — /audit-fix Regression Suite (AF-01
     expect(encRes.ok).toBe(true)
     for (const c of encRes.createdNodes ?? []) enclosedScene[c.id] = c
     expect(auditSceneStairs(enclosedScene).errorCount).toBe(0)
+  })
+
+  test('90-Degree & 180-Degree Wall-Aware Turn Railings (IRC R311.7.8): replaces open guards with continuous wall handrails on walled flights, landings, and winders', () => {
+    const buildWallBoxMesh = (wNode: Record<string, any>, baseY = 0): THREE.Mesh => {
+      const [x0, z0] = wNode.start as [number, number]
+      const [x1, z1] = wNode.end as [number, number]
+      const len = Math.hypot(x1 - x0, z1 - z0)
+      const thick = Number(wNode.thickness ?? 0.15)
+      const h = Number(wNode.height ?? 3.048)
+      const mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(thick, h, len),
+        new THREE.MeshStandardMaterial({ color: 0xe5e5e5 }),
+      )
+      mesh.name = String(wNode.id ?? 'wall')
+      mesh.position.set((x0 + x1) * 0.5, baseY + h * 0.5, (z0 + z1) * 0.5)
+      mesh.rotation.y = Math.atan2(x1 - x0, z1 - z0)
+      return mesh
+    }
+
+    // 1. Full 2-Wall 90-Degree Corner L-Turn (`turn: 'right'`):
+    //    `Wall A` backs Flight 1 left + Landing left (`+X`); `Wall B` backs Landing back + Flight 2 left (`+Z`).
+    const cornerScene = makeTwoStoryScene(false)
+    const lPlan = solveStairGeometry({
+      name: 'Corner 90-Deg L-Stair',
+      layout: 'l-turn',
+      turn: 'right',
+      totalRiseM: 3.048,
+      widthM: 1.0668,
+      position: [0, 0, 0],
+      rotation: 0,
+    })
+    const halfW = lPlan.widthM * 0.5
+    const wallThick = 0.15
+    const clearGap = 0.03
+    const wallAx = halfW + clearGap + wallThick * 0.5
+    const wallBz = lPlan.worldBounds.maxZ + clearGap + wallThick * 0.5
+
+    cornerScene.wall_a_1f = {
+      id: 'wall_a_1f',
+      type: 'wall',
+      parentId: 'lvl_1',
+      start: [wallAx, -0.2],
+      end: [wallAx, wallBz + 0.1],
+      thickness: wallThick,
+      height: 3.048,
+    }
+    cornerScene.wall_b_1f = {
+      id: 'wall_b_1f',
+      type: 'wall',
+      parentId: 'lvl_1',
+      start: [lPlan.worldBounds.minX - 0.2, wallBz],
+      end: [wallAx + 0.1, wallBz],
+      thickness: wallThick,
+      height: 3.048,
+    }
+    cornerScene.wall_a_2f = {
+      id: 'wall_a_2f',
+      type: 'wall',
+      parentId: 'lvl_2',
+      start: [wallAx, -0.2],
+      end: [wallAx, wallBz + 0.1],
+      thickness: wallThick,
+      height: 2.7432,
+    }
+    cornerScene.wall_b_2f = {
+      id: 'wall_b_2f',
+      type: 'wall',
+      parentId: 'lvl_2',
+      start: [lPlan.worldBounds.minX - 0.2, wallBz],
+      end: [wallAx + 0.1, wallBz],
+      thickness: wallThick,
+      height: 2.7432,
+    }
+    cornerScene.lvl_1.children.push('wall_a_1f', 'wall_b_1f')
+    cornerScene.lvl_2.children.push('wall_a_2f', 'wall_b_2f')
+
+    const lSegIds: string[] = []
+    lPlan.segments.forEach((seg, idx) => {
+      const id = `lseg_${idx}`
+      lSegIds.push(id)
+      cornerScene[id] = { ...seg, id, type: 'stair-segment', parentId: 'stair_l90' }
+    })
+    cornerScene.stair_l90 = {
+      ...lPlan.stair,
+      id: 'stair_l90',
+      type: 'stair',
+      parentId: 'lvl_1',
+      children: lSegIds,
+    }
+    cornerScene.lvl_1.children.push('stair_l90')
+
+    const wallMap = computeStairWallBackingMap(
+      cornerScene.stair_l90,
+      lSegIds.map((id) => cornerScene[id]),
+      cornerScene,
+    )
+    expect(wallMap.anyWallDetected).toBe(true)
+    expect(wallMap.segments[0]!.left.backed).toBe(true)
+    expect(wallMap.segments[0]!.right.backed).toBe(false)
+    expect(wallMap.segments[1]!.left.backed).toBe(true)
+    expect(wallMap.segments[1]!.back.backed).toBe(true)
+    expect(wallMap.segments[1]!.right.backed).toBe(false)
+    expect(wallMap.segments[2]!.left.backed).toBe(true)
+    expect(wallMap.segments[2]!.right.backed).toBe(false)
+    expect(wallMap.inferredOpenGuardSide).toBe('right')
+    expect(wallMap.inferredWallHandrailSide).toBe('left')
+
+    // Autopopulate detects walls, sets openGuardSide='right' + wallHandrailSide='left', and trims 2F gallery guard off walled 2F edges
+    const pop = autopopulateStairsScene(cornerScene)
+    for (const c of pop.createdNodes) cornerScene[c.id] = c
+    for (const u of pop.updatedNodes) cornerScene[u.id] = { ...cornerScene[u.id], ...u.patch }
+
+    const asm = pop.createdNodes.find((n) => n.type === 'stairs:assembly')!
+    expect(asm.openGuardSide).toBe('right')
+    expect(asm.wallHandrailSide).toBe('left')
+
+    const grdNodes = pop.createdNodes.filter((n) => n.type === 'stairs:guardrail')
+    expect(grdNodes.length).toBe(1)
+    // Only the 1 unwalled gallery well edge (2 points) remains; +X and +Z 2F walled edges were omitted!
+    expect((grdNodes[0]!.points as unknown[]).length).toBe(2)
+
+    expect(auditSceneStairs(cornerScene).errorCount).toBe(0)
+    expect(auditSceneStairs(cornerScene).warningCount).toBe(0)
+
+    const walledBom = generateStairsBom(cornerScene)
+    expect(walledBom.items.some((i) => i.sku === 'MLW-6010-HR-OAK')).toBe(true)
+    expect(walledBom.items.some((i) => i.sku === 'HDW-HRB-BRZ')).toBe(true)
+    expect(walledBom.items.some((i) => i.sku.startsWith('GRD-'))).toBe(true)
+
+    // 3D CAD verification: zero open pickets along +X / +Z walls; wall handrail + brackets present on all 4 walled spans including Landing back (+Z)
+    const builtCorner = buildArchitecturalStair3D(cornerScene.stair_l90, cornerScene)
+    builtCorner.root.updateMatrixWorld(true)
+
+    let walledPerimeterPickets = 0
+    let backWallRosettes = 0
+    let leftWallRosettes = 0
+    builtCorner.root.traverse((obj) => {
+      const m = obj as THREE.Mesh
+      if (!m.isMesh) return
+      m.geometry.computeBoundingBox()
+      const sz = m.geometry.boundingBox!.getSize(new THREE.Vector3())
+      const wp = m.getWorldPosition(new THREE.Vector3())
+      // Square pickets are 0.016 x picketH x 0.016
+      if (
+        m.geometry.type === 'BoxGeometry' &&
+        Math.abs(sz.x - 0.016) < 1e-4 &&
+        Math.abs(sz.z - 0.016) < 1e-4 &&
+        sz.y > 0.5
+      ) {
+        if (wp.x > halfW - 0.12 || wp.z > lPlan.worldBounds.maxZ - 0.12) {
+          walledPerimeterPickets += 1
+        }
+      }
+      // Wall bracket rosettes are CylinderGeometry(0.032, 0.032, 0.008)
+      if (
+        m.geometry.type === 'CylinderGeometry' &&
+        Math.abs(sz.x - 0.064) < 2e-3 &&
+        Math.abs(sz.y - 0.008) < 2e-3
+      ) {
+        if (wp.z > lPlan.worldBounds.maxZ - 0.02) backWallRosettes += 1
+        if (wp.x > halfW - 0.02) leftWallRosettes += 1
+      }
+    })
+    expect(walledPerimeterPickets).toBe(0)
+    expect(backWallRosettes).toBeGreaterThanOrEqual(2)
+    expect(leftWallRosettes).toBeGreaterThanOrEqual(3)
+
+    // Combined 3D assembly (`Wall A` + `Wall B` + `builtCorner.root`) must form 1 single grounded component
+    const fullCornerAssembly = new THREE.Group()
+    fullCornerAssembly.add(builtCorner.root)
+    fullCornerAssembly.add(buildWallBoxMesh(cornerScene.wall_a_1f, 0))
+    fullCornerAssembly.add(buildWallBoxMesh(cornerScene.wall_b_1f, 0))
+    const cornerConn = countConnectedMeshComponents(fullCornerAssembly)
+    if (cornerConn.componentCount !== 1) {
+      throw new Error(
+        `Corner-walled 90-deg L-turn has ${cornerConn.componentCount} components (${cornerConn.isolatedSample.join(', ')})`,
+      )
+    }
+    expect(cornerConn.componentCount).toBe(1)
+
+    // 2. Partial Single-Wall 90-Degree L-Turn (Flight 1 freestanding; `Wall B` ONLY backs Landing back + Flight 2 outer)
+    const partialScene: Record<string, any> = {
+      lvl_1: { id: 'lvl_1', type: 'level', level: 0, height: 3.048, children: ['wall_b_only', 'stair_part'] },
+      wall_b_only: { ...cornerScene.wall_b_1f, id: 'wall_b_only' },
+      stair_part: { ...lPlan.stair, id: 'stair_part', type: 'stair', parentId: 'lvl_1', children: lSegIds },
+    }
+    for (const id of lSegIds) {
+      partialScene[id] = { ...cornerScene[id], parentId: 'stair_part' }
+    }
+    const partialMap = computeStairWallBackingMap(
+      partialScene.stair_part,
+      lSegIds.map((id) => partialScene[id]),
+      partialScene,
+    )
+    expect(partialMap.segments[0]!.left.backed).toBe(false)
+    expect(partialMap.segments[0]!.right.backed).toBe(false)
+    expect(partialMap.segments[1]!.left.backed).toBe(false)
+    expect(partialMap.segments[1]!.back.backed).toBe(true)
+    expect(partialMap.segments[2]!.left.backed).toBe(true)
+    expect(partialMap.segments[2]!.right.backed).toBe(false)
+
+    const builtPartial = buildArchitecturalStair3D(partialScene.stair_part, partialScene)
+    const partialAssembly = new THREE.Group()
+    partialAssembly.add(builtPartial.root)
+    partialAssembly.add(buildWallBoxMesh(partialScene.wall_b_only, 0))
+    const partialConn = countConnectedMeshComponents(partialAssembly)
+    if (partialConn.componentCount !== 1) {
+      throw new Error(
+        `Partial-walled 90-deg L-turn has ${partialConn.componentCount} components (${partialConn.isolatedSample.join(', ')})`,
+      )
+    }
+    expect(partialConn.componentCount).toBe(1)
+
+    // 3. 3-Wall 180-Degree U-Turn Stairwell Shaft (`turn: 'left'`) + Explicit Wall-Less 90-Degree Winder
+    const uPlan = solveStairGeometry({
+      name: '3-Wall U-Stair',
+      layout: 'u-turn',
+      turn: 'left',
+      totalRiseM: 3.048,
+      widthM: 1.0668,
+      position: [0, 0, 0],
+      rotation: 0,
+    })
+    const uMinXWall = uPlan.worldBounds.minX - clearGap - wallThick * 0.5
+    const uMaxXWall = uPlan.worldBounds.maxX + clearGap + wallThick * 0.5
+    const uMaxZWall = uPlan.worldBounds.maxZ + clearGap + wallThick * 0.5
+    const uScene: Record<string, any> = {
+      lvl_1: { id: 'lvl_1', type: 'level', level: 0, height: 3.048, children: [] },
+      w_right: {
+        id: 'w_right',
+        type: 'wall',
+        parentId: 'lvl_1',
+        start: [uMinXWall, -0.2],
+        end: [uMinXWall, uMaxZWall + 0.1],
+        thickness: wallThick,
+        height: 3.048,
+      },
+      w_end: {
+        id: 'w_end',
+        type: 'wall',
+        parentId: 'lvl_1',
+        start: [uMinXWall - 0.1, uMaxZWall],
+        end: [uMaxXWall + 0.1, uMaxZWall],
+        thickness: wallThick,
+        height: 3.048,
+      },
+      w_return: {
+        id: 'w_return',
+        type: 'wall',
+        parentId: 'lvl_1',
+        start: [uMaxXWall, -0.2],
+        end: [uMaxXWall, uMaxZWall + 0.1],
+        thickness: wallThick,
+        height: 3.048,
+      },
+    }
+    const uSegIds = uPlan.segments.map((s, idx) => {
+      const id = `useg_${idx}`
+      uScene[id] = { ...s, id, type: 'stair-segment', parentId: 'stair_u3w' }
+      return id
+    })
+    uScene.stair_u3w = {
+      ...uPlan.stair,
+      id: 'stair_u3w',
+      type: 'stair',
+      parentId: 'lvl_1',
+      children: uSegIds,
+    }
+    // Run autopopulateStairsScene first so `openGuardSide` is inferred as `'left'` (Carbon AF delta #1)
+    const uPop = autopopulateStairsScene(uScene)
+    for (const c of uPop.createdNodes) uScene[c.id] = c
+    expect(
+      uPop.createdNodes.find((n) => n.type === 'stairs:assembly')?.openGuardSide,
+    ).toBe('left')
+    const builtU = buildArchitecturalStair3D(uScene.stair_u3w, uScene)
+    const uAssembly = new THREE.Group()
+    uAssembly.add(builtU.root)
+    uAssembly.add(buildWallBoxMesh(uScene.w_right, 0))
+    uAssembly.add(buildWallBoxMesh(uScene.w_end, 0))
+    uAssembly.add(buildWallBoxMesh(uScene.w_return, 0))
+    const uConn = countConnectedMeshComponents(uAssembly)
+    if (uConn.componentCount !== 1) {
+      throw new Error(
+        `3-wall 180-deg U-turn has ${uConn.componentCount} components (${uConn.isolatedSample.join(', ')})`,
+      )
+    }
+    expect(uConn.componentCount).toBe(1)
+
+    // 4. Carbon AF delta regressions: 10m 2-deg skewed wall overlap interpolation, single-sided BOM consistency, & wall-less winder
+    const skewedWallHit = isWorldEdgeWallBacked(
+      [0.5334, 0],
+      [0.5334, 1.0],
+      [1, 0],
+      0,
+      0,
+      [
+        {
+          id: 'w_skew_10m',
+          start: [0.6384, 0],
+          end: [0.9874, 9.9939],
+          thickness: 0.15,
+          bottomY: 0,
+          topY: 3.0,
+        },
+      ],
+    )
+    expect(skewedWallHit.backed).toBe(true)
+    expect(skewedWallHit.clearGapM).toBeGreaterThan(0.02)
+    expect(skewedWallHit.clearGapM).toBeLessThan(0.08)
+
+    // Partial scene BOM respects explicit single-sided `openGuardSide: 'right'` without billing unwalled left flight guard
+    const partialBothBom = generateStairsBom(partialScene)
+    partialScene.asm_part_right = {
+      id: 'asm_part_right',
+      type: 'stairs:assembly',
+      targetStairId: 'stair_part',
+      openGuardSide: 'right',
+      wallHandrailSide: 'left',
+    }
+    const partialRightBom = generateStairsBom(partialScene)
+    expect(partialRightBom.totalMaterialCostUsd).toBeLessThan(partialBothBom.totalMaterialCostUsd)
+
+    // Explicit wallHandrailSide: 'left' on wall-less 90-degree winder (`turn: 'right'`)
+    const winderPlan = solveStairGeometry({
+      layout: 'winder',
+      turn: 'right',
+      totalRiseM: 3.048,
+      widthM: 1.0668,
+    })
+    const winderNodes: Record<string, any> = {
+      stair_w90: { ...winderPlan.stair, id: 'stair_w90', type: 'stair' },
+    }
+    winderNodes.stair_w90.children = winderPlan.segments.map((s, idx) => {
+      const id = `w90_${idx}`
+      winderNodes[id] = { ...s, id, type: 'stair-segment', parentId: 'stair_w90' }
+      return id
+    })
+    const builtWinder = buildArchitecturalStair3D(winderNodes.stair_w90, winderNodes, {
+      openGuardSide: 'right',
+      wallHandrailSide: 'left',
+    })
+    builtWinder.root.updateMatrixWorld(true)
+    let winderBackBrackets = 0
+    builtWinder.root.traverse((obj) => {
+      const m = obj as THREE.Mesh
+      if (!m.isMesh || m.geometry.type !== 'CylinderGeometry') return
+      m.geometry.computeBoundingBox()
+      const sz = m.geometry.boundingBox!.getSize(new THREE.Vector3())
+      const wp = m.getWorldPosition(new THREE.Vector3())
+      if (Math.abs(sz.x - 0.064) < 2e-3 && wp.z > winderPlan.worldBounds.maxZ - 0.03) {
+        winderBackBrackets += 1
+      }
+    })
+    expect(winderBackBrackets).toBeGreaterThanOrEqual(1)
   })
 })
