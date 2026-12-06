@@ -300,7 +300,7 @@ function buildNewelPostMesh(
     post.castShadow = true
     g.add(post)
 
-    const flange = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.01, 0.095), pool.powderCoatedSteel)
+    const flange = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.01, 0.072), pool.powderCoatedSteel)
     flange.position.y = 0.005
     g.add(flange)
     return g
@@ -372,6 +372,9 @@ function addStyledGuardSpan(
   startPostDropM = 0,
   endPostDropM = 0,
   stepCountHint = 0,
+  openTreadGlassMount = false,
+  glassStandoffInwardSign = 0,
+  hideShoeBar = false,
 ): void {
   const dx = pEnd.x - pStart.x
   const dy = pEnd.y - pStart.y
@@ -384,6 +387,64 @@ function addStyledGuardSpan(
   const topB = pEnd.clone().add(new THREE.Vector3(0, h, 0))
 
   if (guardStyle === 'frameless-glass') {
+    const spanGrp = new THREE.Group()
+    spanGrp.position.copy(pStart)
+    spanGrp.rotation.y = Math.atan2(dx, dz)
+
+    const liteCount = Math.max(1, Math.ceil(horizLen / 1.15))
+    const gap = 0.012
+    const slope = dy / horizLen
+
+    if (openTreadGlassMount) {
+      // Side-mounted architectural stainless standoff pins bolted into cantilevered/open tread edges (no floating diagonal floor shoe)
+      const panelDropBelowTread = 0.068
+      const panelH = Math.max(0.28, h + panelDropBelowTread - 0.014)
+      for (let i = 0; i < liteCount; i++) {
+        const s0 = (i / liteCount) * horizLen + gap * 0.5
+        const s1 = ((i + 1) / liteCount) * horizLen - gap * 0.5
+        if (s1 - s0 < 0.05) continue
+        const y0Bot = s0 * slope - panelDropBelowTread
+        const y1Bot = s1 * slope - panelDropBelowTread
+        const glassGeo = buildGlassPanelGeometry(s0, s1, y0Bot, y1Bot, panelH, 0.012)
+        const glassMesh = new THREE.Mesh(glassGeo, pool.laminatedGlass)
+        spanGrp.add(glassMesh)
+      }
+
+      // Brushed 316 stainless standoff pucks anchored at discrete tread centers (never in open riser voids)
+      const inwardX = glassStandoffInwardSign !== 0 ? glassStandoffInwardSign : 1
+      const pinTs: number[] = []
+      if (stepCountHint >= 2) {
+        const stride = stepCountHint >= 6 ? 2 : 1
+        for (let st = 0; st < stepCountHint; st += stride) {
+          pinTs.push(st / Math.max(1, stepCountHint - 1))
+        }
+        if (pinTs[pinTs.length - 1] !== 1) pinTs.push(1)
+      } else {
+        const pinCount = horizLen < 0.25 ? 1 : Math.max(2, Math.ceil(horizLen / 0.55) + 1)
+        for (let p = 0; p < pinCount; p++) {
+          pinTs.push(pinCount === 1 ? 0.5 : 0.12 + (0.76 * p) / (pinCount - 1))
+        }
+      }
+      const capGeo = new THREE.CylinderGeometry(0.022, 0.022, 0.01, 16)
+      capGeo.rotateZ(Math.PI / 2)
+      const barrelGeo = new THREE.CylinderGeometry(0.013, 0.013, 0.058, 14)
+      barrelGeo.rotateZ(Math.PI / 2)
+      for (const t of pinTs) {
+        const s = t * horizLen
+        const yPin = s * slope - 0.032
+        const cap = new THREE.Mesh(capGeo, pool.stainless316)
+        cap.position.set(-inwardX * 0.011, yPin, s)
+        spanGrp.add(cap)
+        const barrel = new THREE.Mesh(barrelGeo, pool.stainless316)
+        barrel.position.set(inwardX * 0.022, yPin, s)
+        spanGrp.add(barrel)
+      }
+
+      addOrientedBar(parent, topA, topB, 0.034, 0.028, overrideRailMat ?? pool.stainless316)
+      parent.add(spanGrp)
+      return
+    }
+
     const shoeA = pStart.clone().add(new THREE.Vector3(0, 0.048, 0))
     const shoeB = pEnd.clone().add(new THREE.Vector3(0, 0.048, 0))
     addOrientedBar(parent, shoeA, shoeB, 0.062, 0.096, overrideRailMat ?? pool.anodizedAluminum)
@@ -409,13 +470,6 @@ function addStyledGuardSpan(
     }
     addOrientedBar(parent, topA, topB, 0.034, 0.028, overrideRailMat ?? pool.stainless316)
 
-    const spanGrp = new THREE.Group()
-    spanGrp.position.copy(pStart)
-    spanGrp.rotation.y = Math.atan2(dx, dz)
-
-    const liteCount = Math.max(1, Math.ceil(horizLen / 1.15))
-    const gap = 0.012
-    const slope = dy / horizLen
     const panelH = Math.max(0.22, h - 0.095)
 
     for (let i = 0; i < liteCount; i++) {
@@ -489,21 +543,28 @@ function addStyledGuardSpan(
         stanchion.rotation.y = rotY
         stanchion.castShadow = true
         parent.add(stanchion)
+
+        const stanchionBase = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.008, 0.056), stanchionMat)
+        stanchionBase.position.set(baseX, baseY + 0.004, baseZ)
+        stanchionBase.rotation.y = rotY
+        parent.add(stanchionBase)
       }
     }
     return
   }
 
-  // Bottom shoe rail for vertical-baluster styles
+  // Bottom shoe rail for vertical-baluster styles (suppressed when buried inside a closed wood stringer to prevent Z-fighting)
   const shoeY = guardStyle === 'craftsman-panel' ? 0.085 : 0.075
-  const botA = pStart.clone().add(new THREE.Vector3(0, shoeY, 0))
-  const botB = pEnd.clone().add(new THREE.Vector3(0, shoeY, 0))
-  const shoeMat =
-    overrideRailMat ??
-    (guardStyle === 'turned-baluster' || guardStyle === 'craftsman-panel'
-      ? treadMat
-      : pool.powderCoatedSteel)
-  addOrientedBar(parent, botA, botB, 0.04, 0.03, shoeMat)
+  if (!hideShoeBar) {
+    const botA = pStart.clone().add(new THREE.Vector3(0, shoeY, 0))
+    const botB = pEnd.clone().add(new THREE.Vector3(0, shoeY, 0))
+    const shoeMat =
+      overrideRailMat ??
+      (guardStyle === 'turned-baluster' || guardStyle === 'craftsman-panel'
+        ? treadMat
+        : pool.powderCoatedSteel)
+    addOrientedBar(parent, botA, botB, 0.04, 0.03, shoeMat)
+  }
 
   const picketH = Math.max(0.14, h - shoeY - 0.03)
 
@@ -714,6 +775,9 @@ function addCutawayAwareRail(
   endPostDropM = 0,
   stepCountHint = 0,
   wallStandoffM = 0.056,
+  openTreadGlassMount = false,
+  glassStandoffInwardSign = 0,
+  hideShoeBar = false,
 ): void {
   const absBaseStart = segBaseLocalY + y0
   const absBaseEnd = segBaseLocalY + y1
@@ -743,6 +807,9 @@ function addCutawayAwareRail(
         dropStartM,
         dropEndM,
         stepsHint,
+        openTreadGlassMount,
+        glassStandoffInwardSign,
+        hideShoeBar,
       )
     } else {
       addWallHandrailSpan(
@@ -868,9 +935,11 @@ function buildWinderSegment3D(
   stringerMat: THREE.Material,
   soffitMat: THREE.Material,
   includeSoffit: boolean,
+  soffitDropM = 0,
 ): void {
   const stepRise = h / Math.max(1, steps)
   const treadThick = 0.042
+  const dropY = Math.max(0, soffitDropM)
   const sign = turnDir === 'left' ? 1 : -1
   const pivotX = sign * (w / 2)
   const pivotZ = 0
@@ -935,12 +1004,12 @@ function buildWinderSegment3D(
     segGrp.add(tread)
 
     if (includeSoffit) {
-      const baseDepth = Math.max(0.04, (k + 1) * stepRise - treadThick)
+      const baseDepth = Math.max(0.04, (k + 1) * stepRise - treadThick + dropY)
       const baseGeo = new THREE.ExtrudeGeometry(shape, { depth: baseDepth, bevelEnabled: false })
       baseGeo.rotateX(-Math.PI / 2)
       baseGeo.computeVertexNormals()
       const baseBlock = new THREE.Mesh(baseGeo, soffitMat)
-      baseBlock.position.y = 0
+      baseBlock.position.y = -dropY
       baseBlock.receiveShadow = true
       segGrp.add(baseBlock)
     }
@@ -960,12 +1029,13 @@ function buildWinderSegment3D(
     }
   }
 
-  // Sloped outer perimeter winder box stringers following the 90-degree climb (`0 -> h*0.55 -> h`)
+  // Sloped outer perimeter winder box stringers extending seamlessly down to `-dropY` to meet incoming/outgoing carriages
+  const skirtCurb = 0.055
   const sideShape = new THREE.Shape()
-  sideShape.moveTo(0, 0)
-  sideShape.lineTo(0, stepRise + 0.12)
-  sideShape.lineTo(w, h * 0.55 + 0.12)
-  sideShape.lineTo(w, 0)
+  sideShape.moveTo(0, -dropY)
+  sideShape.lineTo(0, stepRise + skirtCurb)
+  sideShape.lineTo(w, h * 0.5 + skirtCurb)
+  sideShape.lineTo(w, -dropY)
   sideShape.closePath()
   const sideGeo = new THREE.ExtrudeGeometry(sideShape, { depth: 0.042, bevelEnabled: false })
   sideGeo.translate(0, 0, -0.021)
@@ -977,10 +1047,10 @@ function buildWinderSegment3D(
   segGrp.add(sideSkirt)
 
   const backShape = new THREE.Shape()
-  backShape.moveTo(-sign * (w / 2), 0)
-  backShape.lineTo(-sign * (w / 2), h * 0.55 + 0.12)
-  backShape.lineTo(pivotX, h + 0.12)
-  backShape.lineTo(pivotX, 0)
+  backShape.moveTo(-sign * (w / 2), -dropY)
+  backShape.lineTo(-sign * (w / 2), h * 0.5 + skirtCurb)
+  backShape.lineTo(pivotX, h + skirtCurb)
+  backShape.lineTo(pivotX, -dropY)
   backShape.closePath()
   const backGeo = new THREE.ExtrudeGeometry(backShape, { depth: 0.042, bevelEnabled: false })
   backGeo.translate(0, 0, -0.021)
@@ -990,13 +1060,14 @@ function buildWinderSegment3D(
   backSkirt.castShadow = true
   segGrp.add(backSkirt)
 
-  // Inner corner newel drum supporting all narrow winder kite chords
+  // Inner corner newel drum supporting all narrow winder kite chords cleanly down to `-dropY`
   const drumW = Math.max(0.14, innerRadius + 0.02)
+  const drumH = h + dropY + 0.02
   const cornerNewel = new THREE.Mesh(
-    new THREE.BoxGeometry(drumW, h + 0.16, drumW),
+    new THREE.BoxGeometry(drumW, drumH, drumW),
     stringerMat,
   )
-  cornerNewel.position.set(pivotX - sign * (drumW * 0.5), (h + 0.16) * 0.5, drumW * 0.5)
+  cornerNewel.position.set(pivotX - sign * (drumW * 0.5), -dropY + drumH * 0.5, drumW * 0.5)
   cornerNewel.castShadow = true
   segGrp.add(cornerNewel)
 }
@@ -1104,10 +1175,20 @@ export function buildArchitecturalStair3D(
   )
 
   const explicitSplitY = opts.cutawayRailSplitY ?? (asm?.cutawayRailSplitY as number | undefined)
-  const splitLocalY = finiteOr(
-    explicitSplitY,
-    segList.length > 1 ? Math.max(0.9, totalRiseM * 0.48) : Number.POSITIVE_INFINITY,
-  )
+  let defaultSplitY = Number.POSITIVE_INFINITY
+  if (segList.length > 1) {
+    const turnIdx = segList.findIndex(
+      (s, i) =>
+        (s.segmentType === 'landing' || s.segmentType === 'winder') &&
+        (transforms[i]?.position[1] ?? 0) >= totalRiseM * 0.3 &&
+        (transforms[i]?.position[1] ?? 0) <= totalRiseM * 0.7,
+    )
+    defaultSplitY =
+      turnIdx >= 0
+        ? (transforms[turnIdx]?.position[1] ?? Math.max(0.9, totalRiseM * 0.48))
+        : Math.max(0.9, totalRiseM * 0.48)
+  }
+  const splitLocalY = finiteOr(explicitSplitY, defaultSplitY)
   const guardH = finiteOr(
     opts.guardHeightM ?? opts.guardrailHeightM ?? asm?.guardHeightM,
     1.0668,
@@ -1337,29 +1418,111 @@ export function buildArchitecturalStair3D(
     if (seg.segmentType === 'landing' || h < 0.02) {
       const apronDepth = style === 'floating-cantilever' ? 0.12 : 0.22
       const deckThick = 0.044
+      const leftConnected = nextSeg?.attachmentSide === 'left'
+      const rightConnected = nextSeg?.attachmentSide === 'right'
+      const frontConnected = nextSeg?.attachmentSide === 'front'
+      const wantWoodFascia =
+        style === 'oak-stringer' || style === 'housed-box-oak' || style === 'pt-exterior-deck'
+      const fasciaThick = 0.022
+
       if (underStairSoffit !== 'none' || style !== 'floating-cantilever') {
+        const hasLeftFascia = wantWoodFascia && !leftConnected
+        const hasRightFascia = wantWoodFascia && !rightConnected
+        const hasBackFascia = wantWoodFascia && !frontConnected
+        const hasFrontFascia = wantWoodFascia && idx === 0
+        const hasInnerGapFascia =
+          wantWoodFascia &&
+          (leftConnected || rightConnected) &&
+          nextSeg?.segmentType === 'stair' &&
+          len > nextSeg.width + 0.02
+
+        // Inset apron strictly on faces that receive fascia (incl. inner U/L-turn gap fascia) so zero soffit/fascia Z-fighting occurs
+        const insetPosX = hasLeftFascia || (hasInnerGapFascia && leftConnected) ? fasciaThick : 0
+        const insetNegX = hasRightFascia || (hasInnerGapFascia && rightConnected) ? fasciaThick : 0
+        const insetPosZ = hasBackFascia ? fasciaThick : 0
+        const insetNegZ = hasFrontFascia ? fasciaThick : 0
+        const apronW = Math.max(0.08, w - insetPosX - insetNegX)
+        const apronL = Math.max(0.06, len - insetPosZ - insetNegZ)
+        const apronCenterX = (insetNegX - insetPosX) * 0.5
+        const apronCenterZ = insetNegZ + apronL * 0.5
+
         const apron = new THREE.Mesh(
-          new THREE.BoxGeometry(w, apronDepth, len),
+          new THREE.BoxGeometry(apronW, apronDepth, apronL),
           style === 'mono-steel' ? pool.powderCoatedSteel : soffitMat,
         )
-        apron.position.set(0, -apronDepth / 2 - deckThick / 2, len / 2)
+        apron.position.set(apronCenterX, -apronDepth / 2 - deckThick, apronCenterZ)
         apron.castShadow = true
         apron.receiveShadow = true
         segGrp.add(apron)
+
+        if (wantWoodFascia) {
+          const fasciaY = -apronDepth / 2 - deckThick
+          // Side fascias run full 0..len; front/back fascias butt cleanly between side fascias (zero corner Z-fighting)
+          if (hasLeftFascia) {
+            const fL = new THREE.Mesh(
+              new THREE.BoxGeometry(fasciaThick, apronDepth, len),
+              stringerMat,
+            )
+            fL.position.set(w / 2 - fasciaThick / 2, fasciaY, len / 2)
+            fL.castShadow = true
+            fL.receiveShadow = true
+            segGrp.add(fL)
+          }
+          if (hasRightFascia) {
+            const fR = new THREE.Mesh(
+              new THREE.BoxGeometry(fasciaThick, apronDepth, len),
+              stringerMat,
+            )
+            fR.position.set(-(w / 2 - fasciaThick / 2), fasciaY, len / 2)
+            fR.castShadow = true
+            fR.receiveShadow = true
+            segGrp.add(fR)
+          }
+          const spanButtW = Math.max(0.04, w - insetPosX - insetNegX)
+          if (hasBackFascia) {
+            const fB = new THREE.Mesh(
+              new THREE.BoxGeometry(spanButtW, apronDepth, fasciaThick),
+              stringerMat,
+            )
+            fB.position.set(apronCenterX, fasciaY, len - fasciaThick / 2)
+            fB.castShadow = true
+            fB.receiveShadow = true
+            segGrp.add(fB)
+          }
+          if (hasFrontFascia) {
+            const fF = new THREE.Mesh(
+              new THREE.BoxGeometry(spanButtW, apronDepth, fasciaThick),
+              stringerMat,
+            )
+            fF.position.set(apronCenterX, fasciaY, fasciaThick / 2)
+            fF.castShadow = true
+            fF.receiveShadow = true
+            segGrp.add(fF)
+          }
+          // Trim inner turnaround apron face on connected side (`0 .. len - nextSeg.width`) with zero apron overlap
+          if (hasInnerGapFascia && nextSeg) {
+            const gapLen = Math.max(0.02, len - nextSeg.width - insetNegZ)
+            const fIn = new THREE.Mesh(
+              new THREE.BoxGeometry(fasciaThick, apronDepth, gapLen),
+              stringerMat,
+            )
+            const inX = leftConnected ? w / 2 - fasciaThick / 2 : -(w / 2 - fasciaThick / 2)
+            fIn.position.set(inX, fasciaY, insetNegZ + gapLen * 0.5)
+            fIn.castShadow = true
+            fIn.receiveShadow = true
+            segGrp.add(fIn)
+          }
+        }
       }
 
-      const topDeck = new THREE.Mesh(
-        new THREE.BoxGeometry(w + 0.014, deckThick, len + 0.014),
-        treadMat,
-      )
+      // Flush top deck (zero +0.014 overlap seam across connected U-turn landing bridges)
+      const topDeck = new THREE.Mesh(new THREE.BoxGeometry(w, deckThick, len), treadMat)
       topDeck.position.set(0, -deckThick / 2, len / 2)
       topDeck.castShadow = true
       topDeck.receiveShadow = true
       segGrp.add(topDeck)
 
       // Exact zero-gap perimeter guardrails & continuous 90/180-deg wall handrails across L-turns, U-turns, and straight landings
-      const leftConnected = nextSeg?.attachmentSide === 'left'
-      const rightConnected = nextSeg?.attachmentSide === 'right'
 
       const guardLeft = curPlan.openLeft
       const guardRight = curPlan.openRight
@@ -1617,28 +1780,18 @@ export function buildArchitecturalStair3D(
           upperRailGroups.push(gapUpGrp)
           barTarget = gapUpGrp
         }
-        const capMat =
-          opts.railingMaterial ??
-          (guardStyle === 'flat-bar-modern' ? pool.powderCoatedSteel : treadMat)
-        addOrientedBar(
+        addStyledGuardSpan(
           barTarget,
-          new THREE.Vector3(innerX, guardH, -edgeInset),
-          new THREE.Vector3(innerX, guardH, gapSpanZ),
-          0.058,
-          0.042,
-          capMat,
+          new THREE.Vector3(innerX, 0, -edgeInset),
+          new THREE.Vector3(innerX, 0, gapSpanZ),
+          guardH,
+          guardStyle,
+          treadMat,
+          pool,
+          opts.railingMaterial,
+          false,
+          false,
         )
-        if (guardStyle !== 'stainless-cable' && guardStyle !== 'frameless-glass') {
-          const shoeY = guardStyle === 'craftsman-panel' ? 0.085 : 0.075
-          addOrientedBar(
-            barTarget,
-            new THREE.Vector3(innerX, shoeY, -edgeInset),
-            new THREE.Vector3(innerX, shoeY, gapSpanZ),
-            0.04,
-            0.03,
-            opts.railingMaterial ?? treadMat,
-          )
-        }
       }
 
       root.add(segGrp)
@@ -1649,6 +1802,7 @@ export function buildArchitecturalStair3D(
       const turnDir: 'left' | 'right' =
         seg.turnDirection ??
         (nextSeg?.attachmentSide === 'left' ? 'left' : 'right')
+      const winderSoffitDrop = Math.min(0.22, Math.max(0, tf.position[1]))
       buildWinderSegment3D(
         segGrp,
         w,
@@ -1660,13 +1814,17 @@ export function buildArchitecturalStair3D(
         stringerMat,
         soffitMat,
         underStairSoffit !== 'none',
+        winderSoffitDrop,
       )
       // Outer winder box perimeter guardrails OR continuous wall handrails along the two non-exit skirts
       const sign = turnDir === 'left' ? 1 : -1
       const outerX = -sign * (w / 2 - edgeInset)
       const innerPivotX = sign * (w / 2 - edgeInset)
       const backZ = w - edgeInset
-      const wStepRise = h / Math.max(1, seg.stepCount)
+      const wMidY = h * 0.5
+      const prevOuterOpen =
+        seg.attachmentSide === 'front' &&
+        Boolean(turnDir === 'left' ? prevPlan?.openRight : prevPlan?.openLeft)
 
       const openOuterSide = turnDir === 'left' ? curPlan.openRight : curPlan.openLeft
       const wallOuterSide = turnDir === 'left' ? curPlan.wallRight : curPlan.wallLeft
@@ -1679,10 +1837,10 @@ export function buildArchitecturalStair3D(
           tf.position[1],
           splitLocalY,
           outerX,
-          wStepRise,
-          edgeInset,
+          0,
+          prevOuterOpen ? -edgeInset : edgeInset,
           outerX,
-          h * 0.55,
+          wMidY,
           backZ,
           guardH,
           true,
@@ -1693,10 +1851,15 @@ export function buildArchitecturalStair3D(
           pool,
           opts.railingMaterial,
           upperRailGroups,
+          !prevOuterOpen,
           true,
-          true,
-          wStepRise,
           0,
+          0,
+          0,
+          0.056,
+          false,
+          0,
+          true,
         )
       }
       if (curPlan.openBack) {
@@ -1705,7 +1868,7 @@ export function buildArchitecturalStair3D(
           tf.position[1],
           splitLocalY,
           outerX,
-          h * 0.55,
+          wMidY,
           backZ,
           innerPivotX,
           h,
@@ -1721,6 +1884,13 @@ export function buildArchitecturalStair3D(
           upperRailGroups,
           !openOuterSide,
           !(nextSeg?.segmentType === 'stair' && (turnDir === 'left' ? nextPlan?.openRight : nextPlan?.openLeft)),
+          0,
+          0,
+          0,
+          0.056,
+          false,
+          0,
+          true,
         )
       }
 
@@ -1736,10 +1906,10 @@ export function buildArchitecturalStair3D(
           tf.position[1],
           splitLocalY,
           outerWallX,
-          prevContinuesOuter ? 0 : wStepRise,
-          prevContinuesOuter ? wallInset : Math.max(0.04, edgeInset),
+          0,
+          prevContinuesOuter ? 0 : Math.max(0.04, edgeInset),
           outerWallX,
-          h * 0.55,
+          wMidY,
           backWallZ,
           handH,
           false,
@@ -1767,7 +1937,7 @@ export function buildArchitecturalStair3D(
           tf.position[1],
           splitLocalY,
           outerWallX,
-          h * 0.55,
+          wMidY,
           backWallZ,
           innerWallX,
           h,
@@ -1849,10 +2019,10 @@ export function buildArchitecturalStair3D(
         segGrp.add(cap)
       }
     } else if (style === 'mono-steel') {
-      // Central HSS 6x4x1/4 powder-coated steel spine + welded base pedestal + tread saddles + thick open treads
+      // Central HSS 6x4x1/4 powder-coated steel spine + welded base pedestal + top shear plate + tread saddles + thick open treads
       const spineZ0 = stepRun * 0.35
       const pSpine0 = new THREE.Vector3(0, Math.max(0.06, stepRise * 0.45), spineZ0)
-      const pSpine1 = new THREE.Vector3(0, Math.max(0.12, h - 0.14), len - stepRun * 0.2)
+      const pSpine1 = new THREE.Vector3(0, Math.max(0.12, h - 0.14), len - 0.016)
       addOrientedBar(segGrp, pSpine0, pSpine1, 0.102, 0.152, stringerMat)
 
       const basePlate = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.016, 0.24), stringerMat)
@@ -1866,6 +2036,10 @@ export function buildArchitecturalStair3D(
       )
       basePedestal.position.set(0, 0.016 + basePedestalH * 0.5, spineZ0)
       segGrp.add(basePedestal)
+
+      const topShearPlate = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.2, 0.016), stringerMat)
+      topShearPlate.position.set(0, Math.max(0.12, h - 0.14), len - 0.008)
+      segGrp.add(topShearPlate)
 
       const treadThick = 0.048 // 1-7/8" butcher-block open tread
       const nosing = 0.022
@@ -1891,7 +2065,7 @@ export function buildArchitecturalStair3D(
         segGrp.add(tread)
       }
     } else if (style === 'floating-cantilever') {
-      // Concealed heavy steel ledger on walled side (or opposite side of open guard) + cantilevered 2-1/2" thick hardwood box treads
+      // Plumb-cut concealed heavy steel wall ledger (y >= 0 flush on floor) + cantilevered 2-1/2" thick hardwood box treads
       const ledgerSideSign =
         curPlan.wallRight && !curPlan.wallLeft
           ? -1
@@ -1902,9 +2076,22 @@ export function buildArchitecturalStair3D(
               : 1
       const ledgerX = ledgerSideSign * (w / 2 - 0.018)
 
-      const pLed0 = new THREE.Vector3(ledgerX, stepRise * 0.5, 0.04)
-      const pLed1 = new THREE.Vector3(ledgerX, h - stepRise * 0.3, len - 0.04)
-      addOrientedBar(segGrp, pLed0, pLed1, 0.036, 0.24, pool.powderCoatedSteel)
+      const ledgerShape = new THREE.Shape()
+      ledgerShape.moveTo(0, 0)
+      ledgerShape.lineTo(0, stepRise + 0.015)
+      ledgerShape.lineTo(len, h + 0.015)
+      ledgerShape.lineTo(len, Math.max(0.04, h - 0.24))
+      ledgerShape.lineTo(Math.min(len * 0.18, stepRun * 1.15), 0)
+      ledgerShape.closePath()
+      const ledgerGeo = new THREE.ExtrudeGeometry(ledgerShape, { depth: 0.036, bevelEnabled: false })
+      ledgerGeo.translate(0, 0, -0.018)
+      ledgerGeo.rotateY(-Math.PI / 2)
+      ledgerGeo.computeVertexNormals()
+      const ledgerMesh = new THREE.Mesh(ledgerGeo, pool.powderCoatedSteel)
+      ledgerMesh.position.x = ledgerX
+      ledgerMesh.castShadow = true
+      ledgerMesh.receiveShadow = true
+      segGrp.add(ledgerMesh)
 
       const treadThick = 0.064 // 2-1/2" floating cantilevered box tread
       for (let i = 0; i < steps; i++) {
@@ -1997,12 +2184,15 @@ export function buildArchitecturalStair3D(
       }
 
       const strThick = isHoused ? 0.052 : 0.042
-      const strTopExtra = isHoused ? 0.155 : 0.125
+      const strTopExtra = isHoused ? 0.085 : 0.055
       const stringerShape = new THREE.Shape()
       stringerShape.moveTo(0, 0)
       stringerShape.lineTo(0, stepRise + strTopExtra)
-      stringerShape.lineTo(len, h + strTopExtra - 0.015)
-      stringerShape.lineTo(len, Math.max(0.04, h - waistM - 0.05))
+      if (steps >= 2) {
+        stringerShape.lineTo(len - stepRun, h + strTopExtra)
+      }
+      stringerShape.lineTo(len, h + 0.036)
+      stringerShape.lineTo(len, Math.max(0.04, h - waistM - 0.04))
       stringerShape.lineTo(Math.min(len * 0.16, stepRun * 1.15), 0)
       stringerShape.closePath()
 
@@ -2022,11 +2212,13 @@ export function buildArchitecturalStair3D(
         segGrp.add(sMesh)
 
         if (isHoused && detailedMillwork) {
-          // Molded cap bead along top edge of housed stringer
+          // Molded cap bead along sloped top edge of housed stringer (exact endpoint for steps === 1 and steps >= 2)
+          const capEndZ = steps >= 2 ? len - stepRun : len
+          const capEndY = steps >= 2 ? h + strTopExtra + 0.008 : h + 0.036 + 0.008
           addOrientedBar(
             segGrp,
             new THREE.Vector3(sx, stepRise + strTopExtra + 0.008, 0),
-            new THREE.Vector3(sx, h + strTopExtra - 0.007, len),
+            new THREE.Vector3(sx, capEndY, capEndZ),
             strThick + 0.014,
             0.018,
             stringerMat,
@@ -2056,13 +2248,30 @@ export function buildArchitecturalStair3D(
       }
     }
 
-    // Flight open guardrails & graspable wall handrails with zero-gap landing & floor transitions
+    // Flight open guardrails & graspable wall handrails with zero-gap, zero-jump landing, winder & floor transitions
     const afterLanding = idx + 2 < segList.length ? segList[idx + 2] : undefined
     const afterLandingPlan = idx + 2 < segRailPlans.length ? segRailPlans[idx + 2] : undefined
     const prevIsLanding = prevSeg?.segmentType === 'landing'
     const prevIsWinder = prevSeg?.segmentType === 'winder'
     const nextIsLanding =
       nextSeg?.segmentType === 'landing' && nextSeg.attachmentSide === 'front'
+    const nextIsWinder =
+      nextSeg?.segmentType === 'winder' && nextSeg.attachmentSide === 'front'
+    const nextWinderTurn: 'left' | 'right' | undefined = nextIsWinder
+      ? (nextSeg.turnDirection ?? (afterLanding?.attachmentSide === 'left' ? 'left' : 'right'))
+      : undefined
+    const prevWinderTurn: 'left' | 'right' | undefined = prevIsWinder
+      ? (prevSeg.turnDirection ?? (seg.attachmentSide === 'left' ? 'left' : 'right'))
+      : undefined
+
+    const openTreadGlassMount =
+      isOpenTreadNoSkirt &&
+      guardStyle === 'frameless-glass' &&
+      !prevIsLanding &&
+      !nextIsLanding &&
+      !prevIsWinder &&
+      !nextIsWinder
+    const isClosedStringer = style === 'oak-stringer' || style === 'housed-box-oak'
 
     const zRailStart =
       prevIsLanding || prevIsWinder
@@ -2070,29 +2279,37 @@ export function buildArchitecturalStair3D(
         : isOpenTreadNoSkirt
           ? Math.min(len * 0.45, stepRun * 0.45)
           : Math.min(len * 0.2, 0.045)
-    const zRailEnd = nextIsLanding
-      ? len + edgeInset
-      : isOpenTreadNoSkirt
-        ? Math.max(zRailStart + 0.12, len - stepRun * 0.5)
-        : Math.max(zRailStart + 0.12, len - 0.045)
-    const yRailStart = stepRise
+    const zRailEnd =
+      nextIsLanding || nextIsWinder
+        ? len + edgeInset
+        : isOpenTreadNoSkirt
+          ? Math.max(zRailStart + 0.12, len - stepRun * 0.5)
+          : Math.max(zRailStart + 0.12, len - 0.045)
+    // Start closed-stringer / landing-leaving flights cleanly at y=0 (zero 7.5" step-jump at corners & smooth wall pitch)
+    const yRailStart = isOpenTreadNoSkirt && !prevIsLanding && !prevIsWinder ? stepRise : 0
     const yRailEnd = h
-    const guardXInset = w / 2 - edgeInset
-    const startPostDrop =
-      prevIsLanding || prevIsWinder || !isOpenTreadNoSkirt ? stepRise : 0
+    const guardXInset = openTreadGlassMount ? w / 2 + 0.024 : w / 2 - edgeInset
+    const startPostDrop = 0
+
+    const leftStartOwnedByWinder =
+      prevIsWinder && prevWinderTurn === 'left' && Boolean(prevPlan?.innerWinderOpen)
+    const rightStartOwnedByWinder =
+      prevIsWinder && prevWinderTurn === 'right' && Boolean(prevPlan?.innerWinderOpen)
 
     const leftEndOwnedByLanding =
-      nextIsLanding &&
-      (Boolean(nextPlan?.openLeft) ||
-        (afterLanding?.attachmentSide === 'left' &&
-          afterLanding.segmentType === 'stair' &&
-          Boolean(afterLandingPlan?.openLeft)))
+      (nextIsLanding &&
+        (Boolean(nextPlan?.openLeft) ||
+          (afterLanding?.attachmentSide === 'left' &&
+            afterLanding.segmentType === 'stair' &&
+            Boolean(afterLandingPlan?.openLeft)))) ||
+      (nextIsWinder && nextWinderTurn === 'left' && Boolean(nextPlan?.innerWinderOpen))
     const rightEndOwnedByLanding =
-      nextIsLanding &&
-      (Boolean(nextPlan?.openRight) ||
-        (afterLanding?.attachmentSide === 'right' &&
-          afterLanding.segmentType === 'stair' &&
-          Boolean(afterLandingPlan?.openRight)))
+      (nextIsLanding &&
+        (Boolean(nextPlan?.openRight) ||
+          (afterLanding?.attachmentSide === 'right' &&
+            afterLanding.segmentType === 'stair' &&
+            Boolean(afterLandingPlan?.openRight)))) ||
+      (nextIsWinder && nextWinderTurn === 'right' && Boolean(nextPlan?.innerWinderOpen))
 
     if (curPlan.openLeft) {
       addCutawayAwareRail(
@@ -2114,11 +2331,15 @@ export function buildArchitecturalStair3D(
         pool,
         opts.railingMaterial,
         upperRailGroups,
-        true,
+        !leftStartOwnedByWinder,
         !leftEndOwnedByLanding,
         startPostDrop,
         0,
         steps,
+        0.056,
+        openTreadGlassMount,
+        -1,
+        isClosedStringer,
       )
     }
     if (curPlan.openRight) {
@@ -2141,11 +2362,15 @@ export function buildArchitecturalStair3D(
         pool,
         opts.railingMaterial,
         upperRailGroups,
-        true,
+        !rightStartOwnedByWinder,
         !rightEndOwnedByLanding,
         startPostDrop,
         0,
         steps,
+        0.056,
+        openTreadGlassMount,
+        1,
+        isClosedStringer,
       )
     }
     if (curPlan.wallLeft) {
@@ -2161,43 +2386,19 @@ export function buildArchitecturalStair3D(
         (nextSeg?.segmentType === 'landing' || nextSeg?.segmentType === 'winder') &&
         nextSeg.attachmentSide === 'front' &&
         Boolean(nextPlan?.wallLeft)
-      const zWLStart = Math.max(0.04, zRailStart)
-      const zWLEnd = nextWallContinuesL ? len + wallInset : Math.min(len - 0.04, zRailEnd)
+      const zWLStart = prevWallContinuesL ? -wallInset : Math.max(0.04, zRailStart)
+      const zWLEnd = nextWallContinuesL
+        ? nextSeg?.segmentType === 'winder'
+          ? len
+          : len + wallInset
+        : Math.min(len - 0.04, zRailEnd)
 
-      if (prevWallContinuesL) {
-        addCutawayAwareRail(
-          segGrp,
-          tf.position[1],
-          splitLocalY,
-          xWallL,
-          0,
-          -wallInset,
-          xWallL,
-          yRailStart,
-          zWLStart,
-          handH,
-          false,
-          guardStyle,
-          1,
-          0,
-          treadMat,
-          pool,
-          opts.railingMaterial,
-          upperRailGroups,
-          false,
-          false,
-          0,
-          0,
-          0,
-          curPlan.standoffLeftM,
-        )
-      }
       addCutawayAwareRail(
         segGrp,
         tf.position[1],
         splitLocalY,
         xWallL,
-        yRailStart,
+        prevWallContinuesL ? 0 : yRailStart,
         zWLStart,
         xWallL,
         yRailEnd,
@@ -2232,43 +2433,19 @@ export function buildArchitecturalStair3D(
         (nextSeg?.segmentType === 'landing' || nextSeg?.segmentType === 'winder') &&
         nextSeg.attachmentSide === 'front' &&
         Boolean(nextPlan?.wallRight)
-      const zWRStart = Math.max(0.04, zRailStart)
-      const zWREnd = nextWallContinuesR ? len + wallInset : Math.min(len - 0.04, zRailEnd)
+      const zWRStart = prevWallContinuesR ? -wallInset : Math.max(0.04, zRailStart)
+      const zWREnd = nextWallContinuesR
+        ? nextSeg?.segmentType === 'winder'
+          ? len
+          : len + wallInset
+        : Math.min(len - 0.04, zRailEnd)
 
-      if (prevWallContinuesR) {
-        addCutawayAwareRail(
-          segGrp,
-          tf.position[1],
-          splitLocalY,
-          xWallR,
-          0,
-          -wallInset,
-          xWallR,
-          yRailStart,
-          zWRStart,
-          handH,
-          false,
-          guardStyle,
-          -1,
-          0,
-          treadMat,
-          pool,
-          opts.railingMaterial,
-          upperRailGroups,
-          false,
-          false,
-          0,
-          0,
-          0,
-          curPlan.standoffRightM,
-        )
-      }
       addCutawayAwareRail(
         segGrp,
         tf.position[1],
         splitLocalY,
         xWallR,
-        yRailStart,
+        prevWallContinuesR ? 0 : yRailStart,
         zWRStart,
         xWallR,
         yRailEnd,
@@ -2359,12 +2536,13 @@ export function buildBalustradeRun3D(opts: BuildBalustradeRunOptions): THREE.Gro
         true,
       )
       if (hasToeKick) {
+        // Seat toe-kick cleanly below shoe rail (`0..0.056m`, crisp reveal beneath `0.060..0.090m` shoe bar — zero Z-fighting)
         addOrientedBar(
           root,
-          p0.clone().add(new THREE.Vector3(0, 0.045, 0)),
-          p1.clone().add(new THREE.Vector3(0, 0.045, 0)),
+          p0.clone().add(new THREE.Vector3(0, 0.028, 0)),
+          p1.clone().add(new THREE.Vector3(0, 0.028, 0)),
           0.022,
-          0.088,
+          0.056,
           treadMat,
         )
       }
@@ -2384,6 +2562,8 @@ export interface BuildTrimmerHeaderOptions {
   stringerConnectorSku?: string
   headerHangerSku?: string
   firestopTopBottom?: boolean
+  /** Edge of the stairwell opening where the upper flight arrives (default `'maxZ'`) */
+  arrivalEdge?: 'maxZ' | 'minZ' | 'maxX' | 'minX'
 }
 
 export function buildTrimmerHeader3D(opts: BuildTrimmerHeaderOptions): THREE.Group {
@@ -2421,46 +2601,96 @@ export function buildTrimmerHeader3D(opts: BuildTrimmerHeaderOptions): THREE.Gro
   }
 
   const centerY = elevY - depthM * 0.5
+  const hangerH = depthM * 0.86
   for (let i = 0; i < poly.length; i++) {
     const a = poly[i]
     const b = poly[(i + 1) % poly.length]
     if (!a || !b) continue
     const p0 = new THREE.Vector3(finiteOr(a[0], 0), centerY, finiteOr(a[1], 0))
     const p1 = new THREE.Vector3(finiteOr(b[0], 0), centerY, finiteOr(b[1], 0))
+    const segLen = p1.distanceTo(p0)
+    if (!Number.isFinite(segLen) || segLen < 1e-4) continue
     addOrientedBar(root, p0, p1, widthM, depthM, beamMat)
 
-    // HUS210-2 double-shear galvanized corner hanger
-    const hanger = new THREE.Mesh(
-      new THREE.BoxGeometry(0.115, depthM * 0.86, 0.115),
+    // Crisp face-mount HUS210-2 galvanized corner stirrup straps seated flush outside perpendicular header face
+    const dir = p1.clone().sub(p0).divideScalar(segLen)
+    const strapLen = Math.min(0.095, Math.max(0.03, segLen - widthM))
+    const startOffset = segLen > widthM + 0.04 ? widthM * 0.5 : 0
+    const strapCenter = p0.clone().addScaledVector(dir, startOffset + strapLen * 0.5)
+    const perp = new THREE.Vector3(-dir.z, 0, dir.x)
+    for (const sideSign of [-1, 1] as const) {
+      const sidePlate = new THREE.Mesh(
+        new THREE.BoxGeometry(0.005, hangerH, strapLen),
+        pool.galvanizedZmax,
+      )
+      sidePlate.position
+        .copy(strapCenter)
+        .addScaledVector(perp, sideSign * (widthM * 0.5 + 0.0025))
+      sidePlate.rotation.y = Math.atan2(dir.x, dir.z)
+      sidePlate.castShadow = true
+      root.add(sidePlate)
+    }
+    const bottomSeat = new THREE.Mesh(
+      new THREE.BoxGeometry(widthM + 0.01, 0.006, strapLen),
       pool.galvanizedZmax,
     )
-    hanger.position.copy(p0)
-    hanger.castShadow = true
-    root.add(hanger)
+    bottomSeat.position.set(strapCenter.x, elevY - depthM - 0.003, strapCenter.z)
+    bottomSeat.rotation.y = Math.atan2(dir.x, dir.z)
+    root.add(bottomSeat)
   }
 
-  // LSCZ adjustable stringer connectors & R302.11(3) firestop blocking along arrival header edge
+  // LSCZ adjustable stringer connectors & R302.11(3) firestop blocking along arrival header edge (clamped strictly inside opening)
   const count = Math.max(1, Math.min(8, Math.round(finiteOr(opts.stringerCount, 3))))
-  const spanX = Math.max(0.4, maxX - minX)
-  for (let c = 0; c < count; c++) {
-    const frac = count === 1 ? 0.5 : c / (count - 1)
-    const sx = minX + 0.04 + (spanX - 0.08) * frac
-    const lscz = new THREE.Mesh(
-      new THREE.BoxGeometry(0.048, depthM * 0.72, 0.095),
-      pool.galvanizedZmax,
-    )
-    lscz.position.set(sx, elevY - depthM * 0.62, maxZ - 0.03)
-    lscz.castShadow = true
-    root.add(lscz)
-  }
+  const arrivalEdge = opts.arrivalEdge ?? 'maxZ'
+  const spanX = Math.max(0.08, maxX - minX)
+  const spanZ = Math.max(0.08, maxZ - minZ)
 
-  if (opts.firestopTopBottom !== false && spanX > 0.2) {
-    const fs = new THREE.Mesh(
-      new THREE.BoxGeometry(spanX - 0.06, 0.0381, 0.24),
-      pool.firestopLumber,
-    )
-    fs.position.set((minX + maxX) * 0.5, elevY - depthM + 0.025, maxZ - 0.12)
-    root.add(fs)
+  if (arrivalEdge === 'maxZ' || arrivalEdge === 'minZ') {
+    const edgeZ = arrivalEdge === 'maxZ' ? maxZ - 0.03 : minZ + 0.03
+    const inwardSign = arrivalEdge === 'maxZ' ? -1 : 1
+    const padX = Math.min(0.06, spanX * 0.2)
+    for (let c = 0; c < count; c++) {
+      const frac = count === 1 ? 0.5 : c / (count - 1)
+      const sx = minX + padX + Math.max(0, spanX - padX * 2) * frac
+      const lscz = new THREE.Mesh(
+        new THREE.BoxGeometry(0.048, depthM * 0.72, 0.095),
+        pool.galvanizedZmax,
+      )
+      lscz.position.set(sx, elevY - depthM * 0.62, edgeZ)
+      lscz.castShadow = true
+      root.add(lscz)
+    }
+    if (opts.firestopTopBottom !== false && spanX > 0.2) {
+      const fs = new THREE.Mesh(
+        new THREE.BoxGeometry(spanX - 0.06, 0.0381, Math.min(0.2, spanZ * 0.5)),
+        pool.firestopLumber,
+      )
+      fs.position.set((minX + maxX) * 0.5, elevY - depthM + 0.025, edgeZ + inwardSign * Math.min(0.09, spanZ * 0.2))
+      root.add(fs)
+    }
+  } else {
+    const edgeX = arrivalEdge === 'maxX' ? maxX - 0.03 : minX + 0.03
+    const inwardSign = arrivalEdge === 'maxX' ? -1 : 1
+    const padZ = Math.min(0.06, spanZ * 0.2)
+    for (let c = 0; c < count; c++) {
+      const frac = count === 1 ? 0.5 : c / (count - 1)
+      const sz = minZ + padZ + Math.max(0, spanZ - padZ * 2) * frac
+      const lscz = new THREE.Mesh(
+        new THREE.BoxGeometry(0.095, depthM * 0.72, 0.048),
+        pool.galvanizedZmax,
+      )
+      lscz.position.set(edgeX, elevY - depthM * 0.62, sz)
+      lscz.castShadow = true
+      root.add(lscz)
+    }
+    if (opts.firestopTopBottom !== false && spanZ > 0.2) {
+      const fs = new THREE.Mesh(
+        new THREE.BoxGeometry(Math.min(0.2, spanX * 0.5), 0.0381, spanZ - 0.06),
+        pool.firestopLumber,
+      )
+      fs.position.set(edgeX + inwardSign * Math.min(0.09, spanX * 0.2), elevY - depthM + 0.025, (minZ + maxZ) * 0.5)
+      root.add(fs)
+    }
   }
 
   return root
@@ -2474,34 +2704,79 @@ export function buildConnectorHardwareCad(
   const oak = getTreadMaterialForSpecies('white-oak')
 
   if (kind === 'lscz') {
-    // Cutaway LVL header block + sloped 2x12 stringer heel stub + bent ZMAX LSCZ adjustable connector + SDS screws
-    const headerStub = new THREE.Mesh(new THREE.BoxGeometry(0.089, 0.25, 0.22), pool.lvlLumber)
-    headerStub.position.set(-0.046, 0.125, 0)
-    const plateHeader = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.21, 0.092), pool.galvanizedZmax)
-    plateHeader.position.set(0.001, 0.115, 0)
-    const plateStringer = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.155, 0.004), pool.galvanizedZmax)
-    plateStringer.position.set(0.058, 0.095, -0.021)
-    const heelSeat = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.004, 0.044), pool.galvanizedZmax)
-    heelSeat.position.set(0.058, 0.019, 0)
-    const stringerStub = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.165, 0.0381), pool.firestopLumber)
-    stringerStub.position.set(0.098, 0.078, 0)
-    stringerStub.rotation.z = -0.52
-    root.add(headerStub, plateHeader, plateStringer, heelSeat, stringerStub)
-    for (const fy of [0.055, 0.115, 0.175]) {
-      const sdsH = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.008, 8), pool.stainless316)
-      sdsH.rotation.z = Math.PI / 2
-      sdsH.position.set(0.005, fy, 0.022)
-      root.add(sdsH)
+    // Cutaway LVL header block + plumb-cut sloped 2x12 stringer heel seated cleanly inside pitch-matched hinged ZMAX LSCZ cradle
+    const pitch = -0.52 // ~30 deg stair descent in +X
+    const slopeTan = Math.tan(pitch)
+    const strTopAt0 = 0.215
+    const strBotAt0 = 0.042
+    const strLenX = 0.21
+
+    const headerStub = new THREE.Mesh(new THREE.BoxGeometry(0.089, 0.26, 0.22), pool.lvlLumber)
+    headerStub.position.set(-0.046, 0.13, 0)
+
+    const plateHeader = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.22, 0.096), pool.galvanizedZmax)
+    plateHeader.position.set(0.001, 0.12, 0)
+
+    // Plumb-cut 2x12 stringer heel resting flush against header plate & pitched cradle (zero clipping)
+    const strShape = new THREE.Shape()
+    strShape.moveTo(0.004, strBotAt0)
+    strShape.lineTo(0.004, strTopAt0)
+    strShape.lineTo(0.004 + strLenX, strTopAt0 + strLenX * slopeTan)
+    strShape.lineTo(0.004 + strLenX, Math.max(0.006, strBotAt0 + strLenX * slopeTan + 0.085))
+    strShape.lineTo(0.004 + strLenX * 0.65, strBotAt0 + strLenX * 0.65 * slopeTan)
+    strShape.closePath()
+    const strGeo = new THREE.ExtrudeGeometry(strShape, { depth: 0.0381, bevelEnabled: false })
+    strGeo.translate(0, 0, -0.01905)
+    strGeo.computeVertexNormals()
+    const stringerStub = new THREE.Mesh(strGeo, pool.firestopLumber)
+
+    // Hinged ZMAX bottom cradle plate offset strictly along outward pitch normal (zero penetration into stringer or header plate)
+    const cradleLen = 0.135
+    const halfSeat = 0.0025
+    const startX = 0.0055
+    const startY = strBotAt0 + (startX - 0.004) * slopeTan
+    const cradleMidX = startX + (cradleLen * 0.5) * Math.cos(pitch) + halfSeat * Math.sin(pitch)
+    const cradleMidY = startY + (cradleLen * 0.5) * Math.sin(pitch) - halfSeat * Math.cos(pitch)
+    const heelSeat = new THREE.Mesh(new THREE.BoxGeometry(cradleLen, 0.005, 0.046), pool.galvanizedZmax)
+    heelSeat.position.set(cradleMidX, cradleMidY, 0)
+    heelSeat.rotation.z = pitch
+
+    // Front (+Z) & rear (-Z) ZMAX side nailing tabs hugging the sloped stringer cheeks
+    const tabShape = new THREE.Shape()
+    tabShape.moveTo(0.003, strBotAt0 - 0.002)
+    tabShape.lineTo(0.003, strTopAt0 - 0.045)
+    tabShape.lineTo(0.118, strBotAt0 + 0.115 * slopeTan + 0.09)
+    tabShape.lineTo(0.118, strBotAt0 + 0.115 * slopeTan - 0.002)
+    tabShape.closePath()
+    const tabGeo = new THREE.ExtrudeGeometry(tabShape, { depth: 0.004, bevelEnabled: false })
+    tabGeo.computeVertexNormals()
+    const tabFront = new THREE.Mesh(tabGeo, pool.galvanizedZmax)
+    tabFront.position.z = 0.0195
+    const tabBack = new THREE.Mesh(tabGeo, pool.galvanizedZmax)
+    tabBack.position.z = -0.0235
+
+    root.add(headerStub, plateHeader, stringerStub, heelSeat, tabFront, tabBack)
+    // Header SDS screws (+Z and -Z flanges)
+    for (const fz of [-0.032, 0.032] as const) {
+      for (const fy of [0.055, 0.118, 0.182] as const) {
+        const sdsH = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.008, 10), pool.stainless316)
+        sdsH.rotation.z = Math.PI / 2
+        sdsH.position.set(0.005, fy, fz)
+        root.add(sdsH)
+      }
     }
-    for (const [fx, fy] of [
-      [0.038, 0.06],
-      [0.082, 0.085],
-      [0.055, 0.125],
-    ] as const) {
-      const sdsS = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.008, 8), pool.stainless316)
-      sdsS.rotation.x = Math.PI / 2
-      sdsS.position.set(fx, fy, -0.025)
-      root.add(sdsS)
+    // Symmetrical front (+Z) & rear (-Z) stringer-tab SDS screws seated on both galvanized cheeks
+    for (const tabZ of [-0.0255, 0.0255] as const) {
+      for (const [fx, fy] of [
+        [0.032, 0.078],
+        [0.072, 0.058],
+        [0.052, 0.118],
+      ] as const) {
+        const sdsS = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.008, 10), pool.stainless316)
+        sdsS.rotation.x = Math.PI / 2
+        sdsS.position.set(fx, fy, tabZ)
+        root.add(sdsS)
+      }
     }
     return root
   }

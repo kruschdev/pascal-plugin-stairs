@@ -316,23 +316,21 @@ function buildGraspableHandrailReturnGroup(): THREE.Group {
   const railRadius = 0.0222
   const clearanceOffsetZ = 0.0603 // 1-1/2" clear wall offset + half rail
 
-  // Sloped cutaway stairwell drywall backing board + oak cap trim so brackets & 90-deg returns mount visibly
+  // Sloped cutaway stairwell drywall backing board + aligned oak cap trim inside shared pitch-rotated group
+  const wallGroup = new THREE.Group()
+  wallGroup.name = 'CutawayStairwellWallGroup'
+  wallGroup.position.set(0, 0.53, -0.016)
+  wallGroup.rotation.set(0, 0, pitch)
+  addBoxPart(wallGroup, [lengthM + 0.28, 0.34, 0.032], [0, 0, 0], wallMat, [0, 0, 0], 'CutawayStairwellWall')
   addBoxPart(
-    group,
-    [lengthM + 0.28, 0.34, 0.032],
-    [0, 0.53, -0.016],
-    wallMat,
-    [0, 0, pitch],
-    'CutawayStairwellWall',
-  )
-  addBoxPart(
-    group,
+    wallGroup,
     [lengthM + 0.29, 0.024, 0.042],
-    [0, 0.53 + 0.17 * Math.cos(pitch), -0.016],
+    [0, 0.17 + 0.012, 0],
     oakMat,
-    [0, 0, pitch],
+    [0, 0, 0],
     'CutawayWallCapTrim',
   )
+  group.add(wallGroup)
 
   const railCyl = new THREE.CylinderGeometry(railRadius, railRadius, lengthM, 18)
   railCyl.rotateZ(Math.PI / 2)
@@ -409,17 +407,17 @@ function buildHeadroomCutawayGroup(): THREE.Group {
   })
   group.add(built.root)
 
-  // Grounded 1F floor slab strip + 4 cutaway structural columns supporting the 2F stairwell frame
+  // Grounded 1F floor slab strip + 4 cutaway structural columns supporting the 2F stairwell frame (0mm arrival clipping)
   const slabThickness = 0.248
   const upperY = 2.85
-  addBoxPart(group, [1.44, 0.14, 4.6], [0, -0.07, 2.25], slabMat, [0, 0, 0], 'LowerFloorSlab')
+  addBoxPart(group, [1.44, 0.14, 4.66], [0, -0.07, 2.28], slabMat, [0, 0, 0], 'LowerFloorSlab')
   addBoxPart(group, [1.44, slabThickness, 0.72], [0, upperY - slabThickness * 0.5, 0.36], slabMat, [0, 0, 0], 'UpperSubfloorHeader')
-  addBoxPart(group, [1.44, slabThickness, 0.82], [0, upperY - slabThickness * 0.5, 4.09], slabMat, [0, 0, 0], 'ArrivalLandingSlab')
+  addBoxPart(group, [1.44, slabThickness, 0.82], [0, upperY - slabThickness * 0.5, 3.7338 + 0.41], slabMat, [0, 0, 0], 'ArrivalLandingSlab')
 
   // Continuous 2-ply LVL side stairwell trimmers framing the 6'-8" opening + 4 bearing posts to 1F slab
   for (const sx of [-0.66, 0.66] as const) {
-    addBoxPart(group, [0.089, slabThickness, 4.5], [sx, upperY - slabThickness * 0.5, 2.25], lvlMat, [0, 0, 0], 'SideStairwellTrimmer')
-    for (const sz of [0.08, 4.42] as const) {
+    addBoxPart(group, [0.089, slabThickness, 4.56], [sx, upperY - slabThickness * 0.5, 2.28], lvlMat, [0, 0, 0], 'SideStairwellTrimmer')
+    for (const sz of [0.08, 4.46] as const) {
       addBoxPart(group, [0.09, upperY - slabThickness, 0.09], [sx, (upperY - slabThickness) * 0.5, sz], lvlMat, [0, 0, 0], 'FrameBearingPost')
     }
   }
@@ -471,6 +469,7 @@ function buildR302GypsumSoffitCutawayGroup(): THREE.Group {
     style: 'housed-box-oak',
     guardStyle: 'turned-baluster',
     treadSpecies: 'red-oak',
+    underStairSoffit: 'none',
     openGuardSide: 'both',
     wallHandrailSide: 'none',
   })
@@ -479,28 +478,37 @@ function buildR302GypsumSoffitCutawayGroup(): THREE.Group {
   // Grounded 1F floor base strip uniting stair heel & under-stair closet framing
   addBoxPart(group, [1.12, 0.08, 3.4], [0, -0.04, 1.62], floorMat, [0, 0, 0], 'ClosetSubfloorSlab')
 
-  // Sloped 5/8" Type X gypsum soffit sheet flush under carriage
+  // Sloped 5/8" Type X gypsum soffit sheet flush under carriage (sole soffit layer — zero Z-fighting)
   const slopeLen = Math.hypot(3.2, 2.45)
   const pitch = Math.atan2(2.45, 3.2)
   addBoxPart(
     group,
-    [0.98, 0.0159, slopeLen],
+    [0.94, 0.0159, slopeLen],
     [0, 2.45 * 0.5 - 0.16, 1.6],
     gypsumMat,
     [-pitch, 0, 0],
     'R302GypsumSoffitBoard',
   )
 
-  // Grounded 2x4 bottom sole plate + cutaway under-stair closet framing studs + R302.11(3) fireblocking
-  addBoxPart(group, [0.0889, 0.0381, 2.8], [-0.44, 0.019, 1.68], studMat, [0, 0, 0], 'ClosetSolePlate')
-  for (let i = 1; i <= 5; i++) {
-    const z = 0.4 + i * 0.48
+  // Grounded 2x4 bottom sole plate + cutaway under-stair closet framing studs (incl. rear anchor stud) + R302.11(3) fireblocking
+  addBoxPart(group, [0.0889, 0.0381, 3.04], [-0.44, 0.019, 1.72], studMat, [0, 0, 0], 'ClosetSolePlate')
+  const topFireblockBotY = 2.08
+  const topFireblockH = 0.16
+  for (const [i, z] of [0.88, 1.36, 1.84, 2.32, 2.8, 3.16].entries()) {
     const soffitAtZ = (z / 3.2) * 2.45 - 0.165
-    const h = Math.max(0.18, soffitAtZ - 0.0381)
-    addBoxPart(group, [0.0889, h, 0.0381], [-0.44, 0.0381 + h * 0.5, z], studMat, [0, 0, 0], `UnderStairStud_${i}`)
+    const topCapY = z >= 3.1 ? Math.min(soffitAtZ, topFireblockBotY) : soffitAtZ
+    const h = Math.max(0.18, topCapY - 0.0381)
+    addBoxPart(group, [0.0889, h, 0.0381], [-0.44, 0.0381 + h * 0.5, z], studMat, [0, 0, 0], `UnderStairStud_${i + 1}`)
   }
-  addBoxPart(group, [0.96, 0.0381, 0.18], [0, 0.019, 0.12], fireblockMat, [0, 0, 0], 'BottomFireblockR302_11')
-  addBoxPart(group, [0.96, 0.18, 0.0381], [0, 2.28, 3.16], fireblockMat, [0, 0, 0], 'TopFireblockR302_11')
+  addBoxPart(group, [0.94, 0.0381, 0.18], [0, 0.019, 0.12], fireblockMat, [0, 0, 0], 'BottomFireblockR302_11')
+  addBoxPart(
+    group,
+    [0.94, topFireblockH, 0.0381],
+    [0, topFireblockBotY + topFireblockH * 0.5, 3.16],
+    fireblockMat,
+    [0, 0, 0],
+    'TopFireblockR302_11',
+  )
 
   return group
 }
@@ -523,12 +531,12 @@ function buildWinderWalklineCutawayGroup(): THREE.Group {
   const rInner = 0.3048 // 12" inner radius => 6.21" narrow chord (>= 6" IRC R311.7.5.2.1)
   const rOuter = rInner + widthM
 
-  // 2 approach straight steps advancing in +Z on solid grounded carriage + side skirts
+  // 2 approach straight steps advancing in +Z on solid grounded carriage + side skirts (inset riser prevents skirt bleed)
   for (let i = 0; i < 2; i++) {
     const y = (i + 1) * stepRise
     const z = i * straightTread
     addBoxPart(group, [widthM, 0.028, straightTread + 0.025], [0, y - 0.014, z + straightTread * 0.5], oakMat)
-    addBoxPart(group, [widthM - 0.02, y - 0.028, straightTread], [0, (y - 0.028) * 0.5, z + straightTread * 0.5], riserMat)
+    addBoxPart(group, [widthM - 0.084, y - 0.028, straightTread], [0, (y - 0.028) * 0.5, z + straightTread * 0.5], riserMat)
   }
   addBoxPart(group, [0.04, 2 * stepRise, 2 * straightTread], [-widthM * 0.5 + 0.02, stepRise, straightTread], oakMat, [0, 0, 0], 'ApproachLeftSkirt')
   addBoxPart(group, [0.04, 2 * stepRise, 2 * straightTread], [widthM * 0.5 - 0.02, stepRise, straightTread], oakMat, [0, 0, 0], 'ApproachRightSkirt')
@@ -578,14 +586,36 @@ function buildWinderWalklineCutawayGroup(): THREE.Group {
     baseMesh.receiveShadow = true
     group.add(baseMesh)
 
-    // Radiating riser along leading edge a0
+    // Oak outer curved-chord fascia board inset flush inside outer chord & capped cleanly beneath 0.03m tread
+    const o0x = pivotX - rOuter * Math.cos(a0)
+    const o0z = pivotZ + rOuter * Math.sin(a0)
+    const o1x = pivotX - rOuter * Math.cos(a1)
+    const o1z = pivotZ + rOuter * Math.sin(a1)
+    const midX = (o0x + o1x) * 0.5
+    const midZ = (o0z + o1z) * 0.5
+    const chordLen = Math.hypot(o1x - o0x, o1z - o0z)
+    const toPivotLen = Math.max(1e-5, Math.hypot(pivotX - midX, pivotZ - midZ))
+    const inNx = (pivotX - midX) / toPivotLen
+    const inNz = (pivotZ - midZ) / toPivotLen
+    const fasciaT = 0.032
+    const fasciaH = Math.max(0.04, (3 + w) * stepRise - 0.03)
+    addBoxPart(
+      group,
+      [chordLen, fasciaH, fasciaT],
+      [midX + inNx * (fasciaT * 0.5), fasciaH * 0.5, midZ + inNz * (fasciaT * 0.5)],
+      oakMat,
+      [0, -Math.atan2(o1z - o0z, o1x - o0x), 0],
+      `WinderOuterFascia_${w + 1}`,
+    )
+
+    // Radiating riser along leading edge a0 (widthM - 0.088 matches straight skirt/drum clearance)
     const ix = pivotX - rInner * Math.cos(a0)
     const iz = pivotZ + rInner * Math.sin(a0)
     const ox = pivotX - rOuter * Math.cos(a0)
     const oz = pivotZ + rOuter * Math.sin(a0)
     addBoxPart(
       group,
-      [widthM, stepRise, 0.02],
+      [widthM - 0.088, stepRise, 0.02],
       [(ix + ox) * 0.5, (2.5 + w) * stepRise, (iz + oz) * 0.5],
       riserMat,
       [0, -Math.atan2(oz - iz, ox - ix), 0],
@@ -593,13 +623,13 @@ function buildWinderWalklineCutawayGroup(): THREE.Group {
     )
   }
 
-  // 2 exit straight steps rotated 90 deg advancing in +X supported on solid box carriage + skirts
+  // 2 exit straight steps rotated 90 deg advancing in +X supported on solid box carriage + skirts (inset to prevent newel drum bleed)
   const zCenter = pivotZ + rInner + widthM * 0.5
   const exitLen = 2 * straightTread
   addBoxPart(
     group,
-    [exitLen, 5 * stepRise, widthM - 0.04],
-    [pivotX + exitLen * 0.5, 2.5 * stepRise, zCenter],
+    [exitLen - 0.04, 5 * stepRise, widthM - 0.088],
+    [pivotX + exitLen * 0.5 + 0.02, 2.5 * stepRise, zCenter],
     riserMat,
     [0, 0, 0],
     'ExitSolidCarriage',
@@ -610,8 +640,8 @@ function buildWinderWalklineCutawayGroup(): THREE.Group {
     addBoxPart(group, [straightTread + 0.025, 0.028, widthM], [x, y - 0.014, zCenter], oakMat)
     addBoxPart(
       group,
-      [straightTread, stepRise, widthM - 0.04],
-      [x, y - stepRise * 0.5 - 0.014, zCenter],
+      [straightTread - 0.01, stepRise, widthM - 0.088],
+      [x + 0.005, y - stepRise * 0.5 - 0.014, zCenter],
       riserMat,
     )
   }

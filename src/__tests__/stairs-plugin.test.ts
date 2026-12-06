@@ -1611,4 +1611,155 @@ describe('@kruschdev/pascal-plugin-stairs — /audit-fix Regression Suite (AF-01
     })
     expect(winderBackBrackets).toBeGreaterThanOrEqual(1)
   })
+
+  test('Visual Audit Regressions: plumb-cut cantilever ledger, standoff glass, aligned handrail cap, arrivalEdge trimmers, and turn-snapped cutaway split', () => {
+    // 1. Floating cantilever + frameless glass: zero floor penetration (minY >= 0) & single grounded connected component
+    const cantPlan = solveStairGeometry({ layout: 'straight', totalRiseM: 2.75, widthM: 1.0668 })
+    const cantNodes: Record<string, any> = { stair_c: { ...cantPlan.stair, id: 'stair_c', type: 'stair' } }
+    cantNodes.stair_c.children = cantPlan.segments.map((s, idx) => {
+      const id = `cseg_${idx}`
+      cantNodes[id] = { ...s, id, type: 'stair-segment', parentId: 'stair_c' }
+      return id
+    })
+    const cantBuilt = buildArchitecturalStair3D(cantNodes.stair_c, cantNodes, {
+      style: 'floating-cantilever',
+      guardStyle: 'frameless-glass',
+      treadSpecies: 'walnut',
+      openGuardSide: 'right',
+    })
+    cantBuilt.root.updateMatrixWorld(true)
+    const cantBox = new THREE.Box3().setFromObject(cantBuilt.root)
+    expect(cantBox.min.y).toBeGreaterThanOrEqual(-1e-3)
+    expect(countConnectedMeshComponents(cantBuilt.root).componentCount).toBe(1)
+
+    // 2. MLW-6010-HR-OAK oak cap trim aligns cleanly along sloped wall world-space normal (zero tangential shear)
+    const hrModel = STAIRS_CAD_CATALOG.find((c) => c.id === 'part-graspable-handrail-return')!.build()
+    hrModel.updateMatrixWorld(true)
+    const wallObj = hrModel.getObjectByName('CutawayStairwellWall')!
+    const capObj = hrModel.getObjectByName('CutawayWallCapTrim')!
+    const wallWorldPos = wallObj.getWorldPosition(new THREE.Vector3())
+    const capWorldPos = capObj.getWorldPosition(new THREE.Vector3())
+    const wallWorldQuat = wallObj.getWorldQuaternion(new THREE.Quaternion())
+    const localDelta = capWorldPos.clone().sub(wallWorldPos).applyQuaternion(wallWorldQuat.invert())
+    expect(Math.abs(localDelta.x)).toBeLessThan(1e-4)
+    expect(Math.abs(localDelta.y - 0.182)).toBeLessThan(1e-4)
+    expect(Math.abs(localDelta.z)).toBeLessThan(1e-4)
+
+    // 3. CUT-IRC-HEADROOM-80 arrival slab starts flush at stair exit z=3.7338 (zero tread overlap)
+    const hrCut = STAIRS_CAD_CATALOG.find((c) => c.id === 'cutaway-headroom-opening-6ft8')!.build()
+    hrCut.updateMatrixWorld(true)
+    const arrivalSlab = hrCut.getObjectByName('ArrivalLandingSlab')!
+    const arrivalBox = new THREE.Box3().setFromObject(arrivalSlab)
+    expect(arrivalBox.min.z).toBeGreaterThanOrEqual(3.7338 - 1e-3)
+
+    // 4. buildTrimmerHeader3D supports `arrivalEdge: 'minZ'` for U-turn openings
+    const uTrimmer = buildTrimmerHeader3D({
+      openingPolygon: [
+        [-1, 0],
+        [1, 0],
+        [1, 3],
+        [-1, 3],
+      ],
+      elevationY: 3.048,
+      slabThicknessM: 0.28,
+      arrivalEdge: 'minZ',
+    })
+    uTrimmer.updateMatrixWorld(true)
+    let minZConnectors = 0
+    uTrimmer.traverse((obj) => {
+      const m = obj as THREE.Mesh
+      if (!m.isMesh) return
+      const box = new THREE.Box3().setFromObject(m)
+      const sz = box.getSize(new THREE.Vector3())
+      if (Math.abs(sz.x - 0.048) < 2e-3 && box.getCenter(new THREE.Vector3()).z < 0.2) {
+        minZConnectors += 1
+      }
+    })
+    expect(minZConnectors).toBe(3)
+
+    // 5. L-turn & U-turn default cutaway split snaps to turn elevation so Flight 1 stays intact (no step-7 split post)
+    const lPlan = solveStairGeometry({ layout: 'l-turn', turn: 'left', totalRiseM: 3.048 })
+    const lNodes: Record<string, any> = { stair_l: { ...lPlan.stair, id: 'stair_l', type: 'stair' } }
+    lNodes.stair_l.children = lPlan.segments.map((s, idx) => {
+      const id = `lseg_${idx}`
+      lNodes[id] = { ...s, id, type: 'stair-segment', parentId: 'stair_l' }
+      return id
+    })
+    const lBuilt = buildArchitecturalStair3D(lNodes.stair_l, lNodes)
+    // Only upper flight should be in upperRailGroups; Flight 1 (`lseg_0`) must not be split
+    expect(lBuilt.upperRailGroups.length).toBeGreaterThan(0)
+    expect(lBuilt.upperRailGroups.some((ug) => ug.parent?.name === 'lseg_0')).toBe(false)
+
+    // 6. Degenerate duplicate polygon vertex in buildTrimmerHeader3D skips duplicate corner stirrup & keeps narrow openings contained
+    const cleanTrimmer = buildTrimmerHeader3D({
+      openingPolygon: [
+        [-1, 0],
+        [1, 0],
+        [1, 3],
+        [-1, 3],
+      ],
+      elevationY: 3.048,
+    })
+    const degenTrimmer = buildTrimmerHeader3D({
+      openingPolygon: [
+        [-1, 0],
+        [-1, 0],
+        [1, 0],
+        [1, 3],
+        [-1, 3],
+      ],
+      elevationY: 3.048,
+    })
+    const countMeshes = (g: THREE.Object3D): number => {
+      let n = 0
+      g.traverse((o) => {
+        if ((o as THREE.Mesh).isMesh) {
+          n += 1
+          expect(Number.isFinite(o.position.x) && Number.isFinite(o.position.y) && Number.isFinite(o.position.z)).toBe(true)
+        }
+      })
+      return n
+    }
+    expect(countMeshes(degenTrimmer)).toBe(countMeshes(cleanTrimmer))
+
+    const narrowTrimmer = buildTrimmerHeader3D({
+      openingPolygon: [
+        [0, 0],
+        [0.3, 0],
+        [0.3, 0.3],
+        [0, 0.3],
+      ],
+      elevationY: 3.048,
+    })
+    narrowTrimmer.updateMatrixWorld(true)
+    const narrowBox = new THREE.Box3().setFromObject(narrowTrimmer)
+    expect(narrowBox.max.x).toBeLessThanOrEqual(0.36)
+
+    // 7. GYP-USG-58X-SOFFIT rear stud terminates flush beneath TopFireblockR302_11 (zero Z-fighting overlap)
+    const r302 = STAIRS_CAD_CATALOG.find((c) => c.id === 'cutaway-r302-gypsum-soffit')!.build()
+    r302.updateMatrixWorld(true)
+    const stud6Box = new THREE.Box3().setFromObject(r302.getObjectByName('UnderStairStud_6')!)
+    const fireblockBox = new THREE.Box3().setFromObject(r302.getObjectByName('TopFireblockR302_11')!)
+    expect(stud6Box.max.y).toBeLessThanOrEqual(fireblockBox.min.y + 1e-4)
+
+    // 8. CUT-IRC-WINDER-WL12 outer fascia stays cleanly below oak winder treads (zero coplanar tread overlap)
+    const winderCut = STAIRS_CAD_CATALOG.find((c) => c.id === 'cutaway-winder-walkline')!.build()
+    winderCut.updateMatrixWorld(true)
+    for (const idx of [1, 2, 3]) {
+      const fBox = new THREE.Box3().setFromObject(winderCut.getObjectByName(`WinderOuterFascia_${idx}`)!)
+      const tBox = new THREE.Box3().setFromObject(winderCut.getObjectByName(`WinderTread_${idx}`)!)
+      expect(fBox.max.y).toBeLessThanOrEqual(tBox.min.y + 1e-4)
+    }
+
+    // 9. Single-step housed-box-oak flight emits zero floating cap bead stub (1 connected component)
+    const oneStepNodes: Record<string, any> = {
+      stair_1s: { id: 'stair_1s', type: 'stair', position: [0, 0, 0], rotation: 0, width: 1.0, children: ['seg_1s'] },
+      seg_1s: { id: 'seg_1s', type: 'stair-segment', parentId: 'stair_1s', segmentType: 'stair', width: 1.0, length: 0.28, height: 0.18, stepCount: 1, attachmentSide: 'front' },
+    }
+    const built1s = buildArchitecturalStair3D(oneStepNodes.stair_1s, oneStepNodes, {
+      style: 'housed-box-oak',
+      guardStyle: 'square-picket',
+    })
+    expect(countConnectedMeshComponents(built1s.root).componentCount).toBe(1)
+  })
 })

@@ -15,7 +15,7 @@
         4181,
         4033
       ],
-      "glbBytes": 103772,
+      "glbBytes": 100408,
       "modelPath": "./stair-straight-oak-closed.glb"
     },
     {
@@ -26,11 +26,11 @@
       "sku": "ASSY-LTRN-WALN-16R",
       "description": "90-degree quarter-space landing stair with routed housed box stringers, 1-3/4\" American black walnut treads, intermediate landing, and flat-bar modern balustrade.",
       "dimensionsMm": [
-        2960,
+        2944,
         4155,
-        2981
+        2969
       ],
-      "glbBytes": 171668,
+      "glbBytes": 149584,
       "modelPath": "./stair-l-turn-housed-walnut.glb"
     },
     {
@@ -45,7 +45,7 @@
         4155,
         2982
       ],
-      "glbBytes": 368560,
+      "glbBytes": 337536,
       "modelPath": "./stair-u-turn-switchback.glb"
     },
     {
@@ -56,11 +56,11 @@
       "sku": "ASSY-MONO-HSS64-WOAK",
       "description": "Powder-coated A500 HSS 6x4x1/4 center mono-stringer with welded steel tread saddles, thick white oak open-riser butcher-block treads, and Type 316 stainless cable railing.",
       "dimensionsMm": [
-        1078,
+        1067,
         4155,
-        3767
+        3797
       ],
-      "glbBytes": 211632,
+      "glbBytes": 224392,
       "modelPath": "./stair-mono-steel-open.glb"
     },
     {
@@ -71,11 +71,11 @@
       "sku": "ASSY-CANT-WALN-SGP",
       "description": "Concealed structural steel wall-ledger stair with cantilevered thick walnut box treads and 12mm low-iron SGP frameless glass guardrail.",
       "dimensionsMm": [
-        1067,
-        4118,
-        3803
+        1108,
+        4126,
+        3752
       ],
-      "glbBytes": 41848,
+      "glbBytes": 50120,
       "modelPath": "./stair-floating-cantilever.glb"
     },
     {
@@ -86,11 +86,11 @@
       "sku": "ASSY-EXT-CONC-IBC44",
       "description": "4,000 PSI cast-in-place architectural concrete stair flight sized to IBC 2024 egress limits (44\" clear width, <=7.0\" rise, >=11.0\" broom-finish tread, 42\" flat-bar guard).",
       "dimensionsMm": [
-        1161,
+        1138,
         3596,
         3928
       ],
-      "glbBytes": 72236,
+      "glbBytes": 72276,
       "modelPath": "./stair-exterior-concrete-pt.glb"
     },
     {
@@ -135,7 +135,7 @@
         1047,
         1150
       ],
-      "glbBytes": 149720,
+      "glbBytes": 149736,
       "modelPath": "./guard-stainless-cable-316.glb"
     },
     {
@@ -165,7 +165,7 @@
         1155,
         1380
       ],
-      "glbBytes": 43280,
+      "glbBytes": 43296,
       "modelPath": "./guard-flat-bar-modern.glb"
     },
     {
@@ -236,11 +236,11 @@
       "sku": "SIM-LSCZ",
       "description": "Field-adjustable ZMAX galvanized 18-gauge steel stair-stringer connector securing notched wood stringer heel to rim joist or stairwell header.",
       "dimensionsMm": [
-        312,
-        291,
+        305,
+        296,
         220
       ],
-      "glbBytes": 27136,
+      "glbBytes": 50812,
       "modelPath": "./part-simpson-lscz-connector.glb"
     },
     {
@@ -266,11 +266,11 @@
       "sku": "MLW-6010-HR-OAK",
       "description": "Continuous Type I circular hardwood handrail (1-1/4\" to 2\" cross-section) with 1-1/2\" minimum clear wall standoffs and 90-degree mitered safety wall returns.",
       "dimensionsMm": [
-        1985,
-        1432,
+        2002,
+        1442,
         120
       ],
-      "glbBytes": 64460,
+      "glbBytes": 64440,
       "modelPath": "./part-graspable-handrail-return.glb"
     },
     {
@@ -283,9 +283,9 @@
       "dimensionsMm": [
         1440,
         4123,
-        4600
+        4660
       ],
-      "glbBytes": 122184,
+      "glbBytes": 118816,
       "modelPath": "./cutaway-headroom-opening-6ft8.glb"
     },
     {
@@ -296,11 +296,11 @@
       "sku": "BM-LVL-2P-1188",
       "description": "2-ply 1-3/4\" x 11-7/8\" 2.0E LVL perimeter stairwell framing ring with heavy HHUS/HUS double-shear hangers for openings >4 ft perpendicular to joists.",
       "dimensionsMm": [
-        1315,
-        302,
-        3215
+        1299,
+        308,
+        3199
       ],
-      "glbBytes": 22444,
+      "glbBytes": 37268,
       "modelPath": "./cutaway-stairwell-trimmer-header.glb"
     },
     {
@@ -315,7 +315,7 @@
         3723,
         3400
       ],
-      "glbBytes": 171360,
+      "glbBytes": 157928,
       "modelPath": "./cutaway-r302-gypsum-soffit.glb"
     },
     {
@@ -330,7 +330,7 @@
         1316,
         1867
       ],
-      "glbBytes": 85724,
+      "glbBytes": 91532,
       "modelPath": "./cutaway-winder-walkline.glb"
     },
     {
@@ -341,11 +341,11 @@
       "sku": "CUT-DOLLHOUSE-SPLIT",
       "description": "Multi-flight stair assembly split across a mid-storey 1.52m cutaway plane, separating lower-flight and upper-flight rail groups for clean 1F/2F dollhouse view modes.",
       "dimensionsMm": [
-        3048,
+        3045,
         4155,
         3100
       ],
-      "glbBytes": 429032,
+      "glbBytes": 440140,
       "modelPath": "./cutaway-dollhouse-rail-split.glb"
     },
     {
@@ -357,10 +357,10 @@
       "description": "Complete second-floor stairwell arrival well combining doubled LVL trimmer framing, white oak gallery flooring nosings, and 38\" U-shaped overlook guardrail.",
       "dimensionsMm": [
         3100,
-        1358,
+        1364,
         3875
       ],
-      "glbBytes": 129224,
+      "glbBytes": 144316,
       "modelPath": "./cutaway-2f-gallery-well.glb"
     }
   ]
