@@ -829,20 +829,8 @@ function addCutawayAwareRail(
     }
   }
 
-  if (absBaseEnd <= splitLocalY + 0.05) {
-    emitSpan(
-      segGroup,
-      new THREE.Vector3(x0, y0, z0),
-      new THREE.Vector3(x1, y1, z1),
-      includeStartPost,
-      includeEndPost,
-      startPostDropM,
-      endPostDropM,
-      stepCountHint,
-    )
-    return
-  }
-
+  // Evaluate upper-rail boundary BEFORE lower-rail boundary so level landings sitting at `splitLocalY`
+  // hide cleanly in 1F cutaway mode while incoming Flight 1 (`0 -> splitLocalY`) stays intact without a step-7 split post
   if (absBaseStart >= splitLocalY - 0.05) {
     const upGrp = new THREE.Group()
     upGrp.userData = { isUpperStairRail: true }
@@ -858,6 +846,20 @@ function addCutawayAwareRail(
     )
     segGroup.add(upGrp)
     upperRailGroups.push(upGrp)
+    return
+  }
+
+  if (absBaseEnd <= splitLocalY + 0.05) {
+    emitSpan(
+      segGroup,
+      new THREE.Vector3(x0, y0, z0),
+      new THREE.Vector3(x1, y1, z1),
+      includeStartPost,
+      includeEndPost,
+      startPostDropM,
+      endPostDropM,
+      stepCountHint,
+    )
     return
   }
 
@@ -1528,12 +1530,20 @@ export function buildArchitecturalStair3D(
       const guardRight = curPlan.openRight
       const guardBack = curPlan.openBack
 
-      const xL = w / 2 - edgeInset
-      const xR = -(w / 2 - edgeInset)
+      const openTreadLandingGlass = isOpenTreadNoSkirt && guardStyle === 'frameless-glass'
+      const glassOutset = 0.018
+      const xL = openTreadLandingGlass ? w / 2 + glassOutset : w / 2 - edgeInset
+      const xR = openTreadLandingGlass ? -(w / 2 + glassOutset) : -(w / 2 - edgeInset)
       const isSideAttachedLanding =
         seg.attachmentSide === 'left' || seg.attachmentSide === 'right'
-      const zS = isSideAttachedLanding ? -edgeInset : edgeInset
-      const zN = Math.max(zS + 0.08, len - edgeInset)
+      const zS = openTreadLandingGlass
+        ? 0
+        : isSideAttachedLanding
+          ? -edgeInset
+          : edgeInset
+      const zN = openTreadLandingGlass
+        ? len + glassOutset
+        : Math.max(zS + 0.08, len - edgeInset)
 
       const nextFlightOuterOnLeft =
         leftConnected && nextSeg?.segmentType === 'stair' && Boolean(nextPlan?.openRight)
@@ -1566,6 +1576,12 @@ export function buildArchitecturalStair3D(
           upperRailGroups,
           true,
           !(nextSeg?.segmentType === 'stair' && nextSeg.attachmentSide === 'front' && nextPlan?.openLeft),
+          0,
+          0,
+          0,
+          0.056,
+          openTreadLandingGlass,
+          -1,
         )
       }
       if (guardRight) {
@@ -1590,6 +1606,12 @@ export function buildArchitecturalStair3D(
           upperRailGroups,
           true,
           !(nextSeg?.segmentType === 'stair' && nextSeg.attachmentSide === 'front' && nextPlan?.openRight),
+          0,
+          0,
+          0,
+          0.056,
+          openTreadLandingGlass,
+          1,
         )
       }
       if (guardBack) {
@@ -1614,6 +1636,12 @@ export function buildArchitecturalStair3D(
           upperRailGroups,
           !guardRight && !nextFlightOuterOnRight && !nextLandingOnRight,
           !guardLeft && !nextFlightOuterOnLeft && !nextLandingOnLeft,
+          0,
+          0,
+          0,
+          0.056,
+          openTreadLandingGlass,
+          1,
         )
       }
 
@@ -1623,7 +1651,7 @@ export function buildArchitecturalStair3D(
       if (curPlan.wallLeft) {
         const prevFrontL = seg.attachmentSide === 'front' && Boolean(prevPlan?.wallLeft)
         const prevRightBackL = seg.attachmentSide === 'right' && Boolean(prevPlan?.wallBack)
-        const zWL0 = prevRightBackL ? 0 : wallInset
+        const zWL0 = prevFrontL || prevRightBackL ? 0 : wallInset
         const retStartL = !prevFrontL && !prevRightBackL
 
         const nextFrontL = nextSeg?.attachmentSide === 'front' && Boolean(nextPlan?.wallLeft)
@@ -1663,7 +1691,7 @@ export function buildArchitecturalStair3D(
       if (curPlan.wallRight) {
         const prevFrontR = seg.attachmentSide === 'front' && Boolean(prevPlan?.wallRight)
         const prevLeftBackR = seg.attachmentSide === 'left' && Boolean(prevPlan?.wallBack)
-        const zWR0 = prevLeftBackR ? 0 : wallInset
+        const zWR0 = prevFrontR || prevLeftBackR ? 0 : wallInset
         const retStartR = !prevFrontR && !prevLeftBackR
 
         const nextFrontR = nextSeg?.attachmentSide === 'front' && Boolean(nextPlan?.wallRight)
@@ -1771,7 +1799,10 @@ export function buildArchitecturalStair3D(
         innerTurnaroundOpen
       ) {
         const innerX = seg.attachmentSide === 'left' ? xL : xR
-        const gapSpanZ = len - nextSeg.width + edgeInset
+        const gapStartZ = openTreadLandingGlass ? 0 : -edgeInset
+        const gapSpanZ = openTreadLandingGlass
+          ? len - nextSeg.width
+          : len - nextSeg.width + edgeInset
         let barTarget: THREE.Group = segGrp
         if (tf.position[1] >= splitLocalY - 0.05) {
           const gapUpGrp = new THREE.Group()
@@ -1782,7 +1813,7 @@ export function buildArchitecturalStair3D(
         }
         addStyledGuardSpan(
           barTarget,
-          new THREE.Vector3(innerX, 0, -edgeInset),
+          new THREE.Vector3(innerX, 0, gapStartZ),
           new THREE.Vector3(innerX, 0, gapSpanZ),
           guardH,
           guardStyle,
@@ -1791,6 +1822,11 @@ export function buildArchitecturalStair3D(
           opts.railingMaterial,
           false,
           false,
+          0,
+          0,
+          0,
+          openTreadLandingGlass,
+          seg.attachmentSide === 'left' ? -1 : 1,
         )
       }
 
@@ -2265,30 +2301,29 @@ export function buildArchitecturalStair3D(
       : undefined
 
     const openTreadGlassMount =
-      isOpenTreadNoSkirt &&
-      guardStyle === 'frameless-glass' &&
-      !prevIsLanding &&
-      !nextIsLanding &&
-      !prevIsWinder &&
-      !nextIsWinder
+      isOpenTreadNoSkirt && guardStyle === 'frameless-glass' && !prevIsWinder && !nextIsWinder
     const isClosedStringer = style === 'oak-stringer' || style === 'housed-box-oak'
 
     const zRailStart =
       prevIsLanding || prevIsWinder
-        ? -edgeInset
+        ? openTreadGlassMount
+          ? 0
+          : -edgeInset
         : isOpenTreadNoSkirt
           ? Math.min(len * 0.45, stepRun * 0.45)
           : Math.min(len * 0.2, 0.045)
     const zRailEnd =
       nextIsLanding || nextIsWinder
-        ? len + edgeInset
+        ? openTreadGlassMount
+          ? len
+          : len + edgeInset
         : isOpenTreadNoSkirt
           ? Math.max(zRailStart + 0.12, len - stepRun * 0.5)
           : Math.max(zRailStart + 0.12, len - 0.045)
     // Start closed-stringer / landing-leaving flights cleanly at y=0 (zero 7.5" step-jump at corners & smooth wall pitch)
     const yRailStart = isOpenTreadNoSkirt && !prevIsLanding && !prevIsWinder ? stepRise : 0
     const yRailEnd = h
-    const guardXInset = openTreadGlassMount ? w / 2 + 0.024 : w / 2 - edgeInset
+    const guardXInset = openTreadGlassMount ? w / 2 + 0.018 : w / 2 - edgeInset
     const startPostDrop = 0
 
     const leftStartOwnedByWinder =

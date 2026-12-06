@@ -1761,5 +1761,50 @@ describe('@kruschdev/pascal-plugin-stairs — /audit-fix Regression Suite (AF-01
       guardStyle: 'square-picket',
     })
     expect(countConnectedMeshComponents(built1s.root).componentCount).toBe(1)
+
+    // 10. Round 2 Visual Audit Regressions:
+    //     (a) Level landing at splitLocalY is placed in upperRailGroups so 1F cutaway never hovers landing guardrails
+    expect(lBuilt.upperRailGroups.some((ug) => ug.parent?.name === 'lseg_1')).toBe(true)
+
+    //     (b) Multi-flight L-turn mono-steel + frameless-glass stays 1 connected grounded component with side-standoff glass
+    const lMonoBuilt = buildArchitecturalStair3D(lNodes.stair_l, lNodes, {
+      style: 'mono-steel',
+      guardStyle: 'frameless-glass',
+      treadSpecies: 'white-oak',
+    })
+    expect(countConnectedMeshComponents(lMonoBuilt.root).componentCount).toBe(1)
+
+    //     (c) Walled U-turn back wall handrail across bridge (`seg_2`) -> second landing (`seg_3`) has zero 62mm gap
+    const uPlan = solveStairGeometry({ layout: 'u-turn', turn: 'left', totalRiseM: 3.048 })
+    const ub = uPlan.worldBounds
+    const wt = 0.14
+    const uWalledNodes: Record<string, any> = {
+      stair_uw: { ...uPlan.stair, id: 'stair_uw', type: 'stair' },
+      w_r: { id: 'w_r', type: 'wall', start: [ub.minX - wt / 2, ub.minZ - 0.1], end: [ub.minX - wt / 2, ub.maxZ + wt], thickness: wt, height: 3.4, visible: true },
+      w_b: { id: 'w_b', type: 'wall', start: [ub.minX - wt, ub.maxZ + wt / 2], end: [ub.maxX + wt, ub.maxZ + wt / 2], thickness: wt, height: 3.4, visible: true },
+      w_l: { id: 'w_l', type: 'wall', start: [ub.maxX + wt / 2, ub.minZ - 0.1], end: [ub.maxX + wt / 2, ub.maxZ + wt], thickness: wt, height: 3.4, visible: true },
+    }
+    uWalledNodes.stair_uw.children = uPlan.segments.map((s, idx) => {
+      const id = `uw_${idx}`
+      uWalledNodes[id] = { ...s, id, type: 'stair-segment', parentId: 'stair_uw' }
+      return id
+    })
+    const uWalledBuilt = buildArchitecturalStair3D(uWalledNodes.stair_uw, uWalledNodes)
+    const seg3Obj = uWalledBuilt.root.getObjectByName('uw_3')!
+    seg3Obj.updateMatrixWorld(true)
+    // Verify second landing's back-wall handrail cylinder extends cleanly to local z = 0 (zero 62mm gap)
+    let seg3MinRailLocalZ = Number.POSITIVE_INFINITY
+    seg3Obj.traverse((o) => {
+      const m = o as THREE.Mesh
+      if (!m.isMesh || m.geometry.type !== 'CylinderGeometry') return
+      m.geometry.computeBoundingBox()
+      const sz = m.geometry.boundingBox!.getSize(new THREE.Vector3())
+      if (Math.abs(sz.x - 0.0445) < 2e-3 && sz.z > 0.5) {
+        const halfLen = sz.z * 0.5
+        const zMin = m.position.z - halfLen
+        if (zMin < seg3MinRailLocalZ) seg3MinRailLocalZ = zMin
+      }
+    })
+    expect(seg3MinRailLocalZ).toBeLessThan(0.01)
   })
 })

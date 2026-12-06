@@ -30,7 +30,7 @@
         4155,
         2969
       ],
-      "glbBytes": 149584,
+      "glbBytes": 149692,
       "modelPath": "./stair-l-turn-housed-walnut.glb"
     },
     {
@@ -45,7 +45,7 @@
         4155,
         2982
       ],
-      "glbBytes": 337536,
+      "glbBytes": 337752,
       "modelPath": "./stair-u-turn-switchback.glb"
     },
     {
@@ -71,7 +71,7 @@
       "sku": "ASSY-CANT-WALN-SGP",
       "description": "Concealed structural steel wall-ledger stair with cantilevered thick walnut box treads and 12mm low-iron SGP frameless glass guardrail.",
       "dimensionsMm": [
-        1108,
+        1102,
         4126,
         3752
       ],
@@ -345,7 +345,7 @@
         4155,
         3100
       ],
-      "glbBytes": 440140,
+      "glbBytes": 440248,
       "modelPath": "./cutaway-dollhouse-rail-split.glb"
     },
     {
