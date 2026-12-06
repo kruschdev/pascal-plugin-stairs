@@ -721,7 +721,12 @@ function findMatchingAssemblyNode(
     const k = keys[i]
     if (!k) continue
     const node = allNodes[k]
-    if (node && node.type === 'stairs:assembly' && node.targetStairId === stairId) {
+    if (
+      node &&
+      node.type === 'stairs:assembly' &&
+      node.visible !== false &&
+      (node.targetStairId === stairId || node.stairId === stairId)
+    ) {
       return node
     }
   }
@@ -756,8 +761,10 @@ function buildWinderSegment3D(
     return [pivotX - sign * r * sinT, pivotZ + r * cosT]
   }
 
-  // Minimum 6" (0.1524m) inner narrow edge per IRC R311.7.5.2.1
-  const innerRadius = Math.min(w * 0.22, 6.25 * INCH_M)
+  // Minimum 6" (0.1524m) inner narrow edge chord per IRC R311.7.5.2.1
+  const minRadiusFor6InChord =
+    (6.0 * INCH_M) / (2 * Math.sin(Math.PI / (4 * Math.max(1, steps))))
+  const innerRadius = Math.min(w * 0.45, Math.max(6.25 * INCH_M, minRadiusFor6InChord))
 
   for (let k = 0; k < steps; k++) {
     const a0 = (k / steps) * (Math.PI / 2)
@@ -954,9 +961,11 @@ export function buildArchitecturalStair3D(
     ((asm?.openGuardSide as RailSideMode | undefined) ??
       (style === 'poured-concrete' ? 'none' : 'right'))
 
+  const defaultWallSide: RailSideMode =
+    openSide === 'both' ? 'none' : openSide === 'left' ? 'right' : 'left'
   const wallSide: RailSideMode =
     opts.wallHandrailSide ??
-    ((asm?.wallHandrailSide as RailSideMode | undefined) ?? 'left')
+    ((asm?.wallHandrailSide as RailSideMode | undefined) ?? defaultWallSide)
 
   const detailedMillwork = opts.renderDetailedMillwork ?? (asm?.renderDetailedMillwork !== false)
 
@@ -1527,7 +1536,7 @@ export function buildTrimmerHeader3D(opts: BuildTrimmerHeaderOptions): THREE.Gro
   }
 
   // LSCZ adjustable stringer connectors & R302.11(3) firestop blocking along arrival header edge
-  const count = Math.max(2, Math.min(8, Math.round(finiteOr(opts.stringerCount, 3))))
+  const count = Math.max(1, Math.min(8, Math.round(finiteOr(opts.stringerCount, 3))))
   const spanX = Math.max(0.4, maxX - minX)
   for (let c = 0; c < count; c++) {
     const frac = count === 1 ? 0.5 : c / (count - 1)

@@ -85,11 +85,7 @@ export function buildStairsGuardrailGeometry(
           [2.4384, 0],
         ]
 
-  const invokeBalustrade = buildBalustradeRun3D as unknown as (
-    options: Record<string, unknown>,
-  ) => Group
-
-  const built = invokeBalustrade({
+  const built = buildBalustradeRun3D({
     points: sanitizedPoints,
     elevationY: finiteOr(node.elevationY, 0),
     heightM: Math.max(0.86, finiteOr(node.heightM, 0.9144)),

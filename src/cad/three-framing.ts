@@ -134,7 +134,7 @@ export function buildSceneTimberFraming3D(
   ) => {
     const dir = new THREE.Vector3().subVectors(b, a)
     const len = dir.length()
-    if (len < 0.04) return
+    if (!Number.isFinite(len) || len < 0.04) return
     const zAxis = dir.clone().normalize()
     const refUp = Math.abs(zAxis.y) > 0.96 ? new THREE.Vector3(1, 0, 0) : upVec
     const xAxis = new THREE.Vector3().crossVectors(refUp, zAxis).normalize()
@@ -176,9 +176,12 @@ export function buildSceneTimberFraming3D(
       const ow = Number(ch.width ?? 0.9)
       const oh = Number(ch.height ?? 2.0)
       const isWindow = ch.type === 'window'
+      const minX = Math.max(0.04, ox - ow / 2 - 0.025)
+      const maxX = Math.min(len - 0.04, ox + ow / 2 + 0.025)
+      if (maxX - minX < 0.08) continue
       openings.push({
-        minX: Math.max(0.04, ox - ow / 2 - 0.025),
-        maxX: Math.min(len - 0.04, ox + ow / 2 + 0.025),
+        minX,
+        maxX,
         botY: isWindow ? Math.max(0.08, oy - oh / 2) : 0,
         topY: Math.min(h - 0.12, oy + oh / 2),
         isWindow,
@@ -307,14 +310,17 @@ export function buildSceneTimberFraming3D(
   for (const g of opts.crawlspaceGirders ?? []) {
     const gy = g.girderY ?? -0.36
     const fy = g.footingY ?? -0.60
-    const len = Math.abs(g.end - g.start)
-    const mid = (g.start + g.end) / 2
-    const pierStep = g.pierSpacingM ?? 2.45
+    const lo = Math.min(g.start, g.end)
+    const hi = Math.max(g.start, g.end)
+    const len = hi - lo
+    if (!Number.isFinite(len) || len < 0.1) continue
+    const mid = (lo + hi) / 2
+    const pierStep = Math.max(0.4, Number(g.pierSpacingM) || 2.45)
     if (g.axis === 'x') {
       pushBox(headerMatrices, g.coord, gy, mid, 0.152, 0.235, len, 0)
       // Continuous solid rim blocking above girder line
       pushBox(braceMatrices, g.coord, gy + 0.235, mid, 0.038, 0.22, len, 0)
-      for (let p = g.start + 0.85; p <= g.end - 0.65; p += pierStep) {
+      for (let p = lo + 0.85; p <= hi - 0.65; p += pierStep) {
         const pierH = Math.max(0.16, gy - 0.118 - (fy + 0.08))
         pushBox(pierMatrices, g.coord, fy + 0.08 + pierH / 2, p, 0.406, pierH, 0.406, 0)
         pushBox(pierMatrices, g.coord, fy + 0.04, p, 0.914, 0.10, 0.914, 0) // 36"×36"×10" footing
@@ -322,7 +328,7 @@ export function buildSceneTimberFraming3D(
     } else {
       pushBox(headerMatrices, mid, gy, g.coord, len, 0.235, 0.152, 0)
       pushBox(braceMatrices, mid, gy + 0.235, g.coord, len, 0.22, 0.038, 0)
-      for (let p = g.start + 0.85; p <= g.end - 0.65; p += pierStep) {
+      for (let p = lo + 0.85; p <= hi - 0.65; p += pierStep) {
         const pierH = Math.max(0.16, gy - 0.118 - (fy + 0.08))
         pushBox(pierMatrices, p, fy + 0.08 + pierH / 2, g.coord, 0.406, pierH, 0.406, 0)
         pushBox(pierMatrices, p, fy + 0.04, g.coord, 0.914, 0.10, 0.914, 0)
@@ -376,9 +382,11 @@ export function buildSceneTimberFraming3D(
       const peakY = yBase + wallH + rise
       const frontWallZ = Number(meta.frontFaceWorldZ ?? pz + vc.projectSign * (w / 2))
       const frontTipZ = frontWallZ + vc.projectSign * ov
+      const safeSlope = Math.max(1e-4, Math.abs(slope))
+      const safeHostSlope = Math.max(1e-4, Math.abs(Number(vc.hostSlope) || 0.25))
       const valleyZ = (absDx: number) => {
         const yC = peakY - absDx * slope
-        return vc.hostRidgeZ + vc.projectSign * Math.max(0.02, (vc.hostRidgeY - yC) / vc.hostSlope)
+        return vc.hostRidgeZ + vc.projectSign * Math.max(0.02, (vc.hostRidgeY - yC) / safeHostSlope)
       }
       const zPeakHit = valleyZ(0)
 
@@ -410,7 +418,7 @@ export function buildSceneTimberFraming3D(
       for (let dist = 0.35; dist <= spanZ + 0.05; dist += OC) {
         const rz = zPeakHit + stepSign * dist
         // Horizontal span where cross-gable is proud of host roof at this Z
-        const maxDxAtZ = Math.min(halfSpan + sideOv, dist * (vc.hostSlope / slope))
+        const maxDxAtZ = Math.min(halfSpan + sideOv, dist * (safeHostSlope / safeSlope))
         if (maxDxAtZ < 0.30) continue
         const endY = peakY - maxDxAtZ * slope
         for (const side of [-1, 1] as const) {
@@ -515,7 +523,8 @@ export function buildSceneTimberFraming3D(
       // Full-Span Trusses / Rafters @ 16" OC + Ceiling Joists + Collar Ties + W-Web Diagonals
       let idx = 0
       const collarY = yBase + wallH + rise * 0.66
-      const collarHalfRun = ((peakY - collarY) / slope) * 0.96
+      const collarHalfRun =
+        slope > 1e-4 ? ((peakY - collarY) / slope) * 0.96 : Math.max(actualNorth, actualSouth) * 0.34
       const webFootSouthZ = pz + actualSouth * 0.45
       const webFootNorthZ = pz - actualNorth * 0.45
       const webMidSouthY = peakY - actualSouth * 0.50 * slope - 0.06

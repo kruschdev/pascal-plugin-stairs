@@ -3,8 +3,10 @@
 import React, { useMemo } from 'react'
 import { useScene } from '@pascal-app/editor'
 import { auditSceneStairs, generateStairsBom, generateStairsSchedulePack } from '../irc'
-import { STAIR_CODE_EDITIONS, type SceneNodeLike } from '../irc/tables'
+import { finiteOr, STAIR_CODE_EDITIONS, type SceneNodeLike } from '../irc/tables'
 import { formatUsd, type ScheduleTabId, stairsUiStore, useStairsUiStore } from './store'
+
+const EMPTY_NODES: Readonly<Record<string, SceneNodeLike>> = Object.freeze({})
 
 const TABS: ReadonlyArray<{ id: ScheduleTabId; label: string }> = [
   { id: 'flights', label: 'Flights & Geometry' },
@@ -14,7 +16,28 @@ const TABS: ReadonlyArray<{ id: ScheduleTabId; label: string }> = [
   { id: 'bom', label: 'Priced CSI BOM' },
 ]
 
-function renderDynamicRows(items: unknown[]): React.ReactElement {
+function formatCellValue(col: string, val: unknown): string {
+  if (val === null || val === undefined) return '-'
+  if (typeof val === 'number') {
+    if (!Number.isFinite(val)) return '-'
+    if (col.toLowerCase().includes('usd') || col.toLowerCase().includes('cost')) {
+      return formatUsd(val)
+    }
+    return Number.isInteger(val) ? String(val) : val.toFixed(2)
+  }
+  if (typeof val === 'boolean') {
+    return val ? 'PASS' : 'FAIL'
+  }
+  if (Array.isArray(val)) {
+    return val.map((item) => String(item)).join(', ')
+  }
+  if (typeof val === 'object') {
+    return JSON.stringify(val)
+  }
+  return String(val)
+}
+
+function renderDynamicRows(items: readonly unknown[]): React.ReactElement {
   if (!Array.isArray(items) || items.length === 0) {
     return <div className="p-4 text-xs opacity-70">No stair items found in current scene.</div>
   }
@@ -22,9 +45,17 @@ function renderDynamicRows(items: unknown[]): React.ReactElement {
   if (!first || typeof first !== 'object') {
     return <div className="p-4 text-xs opacity-70">No structured rows available.</div>
   }
-  const columns = Object.keys(first as Record<string, unknown>).filter(
-    (k) => typeof (first as Record<string, unknown>)[k] !== 'object',
-  )
+
+  const colSet = new Set<string>()
+  for (const row of items) {
+    if (!row || typeof row !== 'object') continue
+    for (const [k, v] of Object.entries(row as Record<string, unknown>)) {
+      if (v === null || v === undefined || typeof v !== 'object' || Array.isArray(v)) {
+        colSet.add(k)
+      }
+    }
+  }
+  const columns = [...colSet]
 
   return (
     <div className="overflow-x-auto">
@@ -41,28 +72,14 @@ function renderDynamicRows(items: unknown[]): React.ReactElement {
         <tbody>
           {items.map((row, idx) => {
             const rec = row as Record<string, unknown>
+            const rowKey = String(rec.id ?? rec.nodeId ?? rec.stairId ?? rec.sku ?? idx)
             return (
-              <tr key={String(rec.id ?? rec.sku ?? idx)} className="border-b last:border-b-0">
-                {columns.map((col) => {
-                  const val = rec[col]
-                  const text =
-                    typeof val === 'number'
-                      ? col.toLowerCase().includes('usd') || col.toLowerCase().includes('cost')
-                        ? formatUsd(val)
-                        : Number.isInteger(val)
-                          ? String(val)
-                          : val.toFixed(2)
-                      : typeof val === 'boolean'
-                        ? val
-                          ? 'PASS'
-                          : 'FAIL'
-                        : String(val ?? '—')
-                  return (
-                    <td key={col} className="px-2.5 py-1.5">
-                      {text}
-                    </td>
-                  )
-                })}
+              <tr key={`${rowKey}-${idx}`} className="border-b last:border-b-0">
+                {columns.map((col) => (
+                  <td key={col} className="px-2.5 py-1.5">
+                    {formatCellValue(col, rec[col])}
+                  </td>
+                ))}
               </tr>
             )
           })}
@@ -75,34 +92,66 @@ function renderDynamicRows(items: unknown[]): React.ReactElement {
 export default function StairsScheduleView(): React.ReactElement {
   const activeTab = useStairsUiStore((s) => s.activeScheduleTab)
   const codeEdition = useStairsUiStore((s) => s.codeEdition)
-  const nodes = useScene((s: any) => (s?.nodes ?? {}) as Record<string, SceneNodeLike>)
+  const nodes = useScene(
+    (s: any) => (s?.nodes as Readonly<Record<string, SceneNodeLike>> | undefined) ?? EMPTY_NODES,
+  )
 
   const data = useMemo(() => {
+    let pack: ReturnType<typeof generateStairsSchedulePack> | null = null
+    let audit: ReturnType<typeof auditSceneStairs> | null = null
+    let bom: ReturnType<typeof generateStairsBom> | null = null
     try {
-      const pack = (generateStairsSchedulePack as unknown as (n: Record<string, SceneNodeLike>, c?: string) => any)(
-        nodes,
-        codeEdition,
-      )
-      const audit = (auditSceneStairs as unknown as (n: Record<string, SceneNodeLike>, c?: string) => any)(
-        nodes,
-        codeEdition,
-      )
-      const bom = (generateStairsBom as unknown as (n: Record<string, SceneNodeLike>, c?: string) => any)(
-        nodes,
-        codeEdition,
-      )
-      return { pack, audit, bom }
+      pack = generateStairsSchedulePack(nodes, { codeEdition })
     } catch {
-      return { pack: null, audit: null, bom: null }
+      pack = null
     }
+    try {
+      audit = auditSceneStairs(nodes, { codeEdition })
+    } catch {
+      audit = null
+    }
+    try {
+      bom = generateStairsBom(nodes)
+    } catch {
+      bom = null
+    }
+
+    const headersByStairId = new Map<string, SceneNodeLike>()
+    for (const n of Object.values(nodes)) {
+      if (n && n.type === 'stairs:trimmer-header' && n.visible !== false && typeof n.stairId === 'string') {
+        headersByStairId.set(n.stairId, n)
+      }
+    }
+
+    const framingRows = (pack?.flights ?? []).map((f) => {
+      const hdr = headersByStairId.get(f.stairId)
+      return {
+        mark: f.mark,
+        stairName: f.name,
+        stringerStock: f.stringerStock,
+        stringerCount: f.stringerCount,
+        effectiveThroatIn: f.effectiveThroatIn,
+        trimmerDesignation: String(hdr?.trimmerDesignation ?? '(2) 2x12 DF-L #1'),
+        headerHangerSku: String(hdr?.headerHangerSku ?? hdr?.hangerSku ?? 'SIM-HUS210-2'),
+        stringerConnectorSku: String(hdr?.stringerConnectorSku ?? 'SIM-LSCZ'),
+        underStairSoffit: f.underStairSoffit,
+      }
+    })
+
+    return { pack, audit, bom, framingRows }
   }, [nodes, codeEdition])
 
-  const flights: unknown[] = data.pack?.flights ?? data.pack?.stairFlights ?? data.pack?.assemblies ?? []
-  const framing: unknown[] = data.pack?.framing ?? data.pack?.stringersAndTrimmers ?? data.pack?.stringers ?? []
-  const balustrades: unknown[] = data.pack?.balustrades ?? data.pack?.guardsAndRails ?? data.pack?.guardrails ?? []
-  const findings: unknown[] = data.audit?.findings ?? data.audit?.checks ?? data.audit?.results ?? []
-  const bomLines: unknown[] = data.bom?.lines ?? data.bom?.items ?? data.bom?.lineItems ?? []
-  const grandTotalUsd = Number(data.bom?.totalCostUsd ?? data.bom?.grandTotalUsd ?? 0)
+  const flights = data.pack?.flights ?? []
+  const framing = data.framingRows
+  const balustrades = data.pack?.guards ?? []
+  const findings = data.audit?.findings ?? []
+  const bomLines = data.bom?.items ?? []
+  const grandTotalUsd = finiteOr(data.bom?.totalMaterialCostUsd, 0)
+
+  const copyToClipboard = (content: string | undefined) => {
+    if (!content || typeof navigator === 'undefined' || !navigator.clipboard) return
+    void navigator.clipboard.writeText(content).catch(() => {})
+  }
 
   return (
     <div className="flex h-full flex-col gap-3 p-4 text-xs">
@@ -110,15 +159,36 @@ export default function StairsScheduleView(): React.ReactElement {
         <div>
           <h2 className="font-semibold text-base">Stairs Engineering Schedule &amp; Millwork BOM</h2>
           <p className="opacity-70">
-            CSI Div 03/05/06/09 Takeoff • {flights.length} Flight Row(s) • Total {formatUsd(grandTotalUsd)}
+            CSI Div 03/05/06/09 Takeoff • {flights.length} Flight Row(s) • Total{' '}
+            {formatUsd(grandTotalUsd)}
           </p>
         </div>
 
         <div className="flex items-center gap-2">
+          {data.pack?.csv && (
+            <button
+              type="button"
+              onClick={() => copyToClipboard(data.pack?.csv)}
+              className="rounded border px-2 py-1 hover:opacity-90"
+            >
+              Copy CSV
+            </button>
+          )}
+          {data.pack?.markdown && (
+            <button
+              type="button"
+              onClick={() => copyToClipboard(data.pack?.markdown)}
+              className="rounded border px-2 py-1 hover:opacity-90"
+            >
+              Copy Markdown
+            </button>
+          )}
           <select
             aria-label="Code Edition"
             value={codeEdition}
-            onChange={(e) => stairsUiStore.setState({ codeEdition: e.target.value as typeof codeEdition })}
+            onChange={(e) =>
+              stairsUiStore.setState({ codeEdition: e.target.value as typeof codeEdition })
+            }
             className="rounded border bg-transparent px-2 py-1"
           >
             {STAIR_CODE_EDITIONS.map((ed) => (
@@ -138,7 +208,9 @@ export default function StairsScheduleView(): React.ReactElement {
               key={t.id}
               type="button"
               onClick={() => stairsUiStore.setState({ activeScheduleTab: t.id })}
-              className={`rounded border px-3 py-1 font-medium ${isActive ? 'opacity-100 underline' : 'opacity-70'}`}
+              className={`rounded border px-3 py-1 font-medium ${
+                isActive ? 'opacity-100 underline' : 'opacity-70'
+              }`}
             >
               {t.label}
             </button>

@@ -8,7 +8,7 @@
  */
 
 import * as THREE from 'three'
-import { createStairsMaterialPool, getTreadMaterialForSpecies } from './materials'
+import { getTreadMaterialForSpecies } from './materials'
 import {
   buildArchitecturalStair3D,
   buildBalustradeRun3D,
@@ -119,7 +119,6 @@ function addBoxPart(
 function buildNotched2x12CarriageGroup(): THREE.Group {
   const group = new THREE.Group()
   group.name = 'part-notched-2x12-carriage'
-  const pool = createStairsMaterialPool()
   const woodMat = getTreadMaterialForSpecies('douglas-fir')
 
   const stepCount = 7
@@ -178,7 +177,6 @@ function buildNotched2x12CarriageGroup(): THREE.Group {
 function buildLvlEngineeredStringerGroup(): THREE.Group {
   const group = new THREE.Group()
   group.name = 'part-lvl-engineered-stringer'
-  const pool = createStairsMaterialPool()
   const lvlMat = getTreadMaterialForSpecies('hard-maple')
   const bracketMat = new THREE.MeshStandardMaterial({
     color: 0x334155,
@@ -300,7 +298,6 @@ function buildConnectorWithFallback(kind: 'LSCZ' | 'HUS210-2'): THREE.Group {
 function buildGraspableHandrailReturnGroup(): THREE.Group {
   const group = new THREE.Group()
   group.name = 'part-graspable-handrail-return'
-  const pool = createStairsMaterialPool()
   const oakMat = getTreadMaterialForSpecies('white-oak')
   const bronzeMat = new THREE.MeshStandardMaterial({
     color: 0x57412d,
@@ -357,7 +354,6 @@ function buildGraspableHandrailReturnGroup(): THREE.Group {
 function buildHeadroomCutawayGroup(): THREE.Group {
   const group = new THREE.Group()
   group.name = 'cutaway-headroom-opening-6ft8'
-  const pool = createStairsMaterialPool()
   const slabMat = getTreadMaterialForSpecies('concrete')
   const gaugeMat = new THREE.MeshStandardMaterial({
     color: 0x10b981,
@@ -412,7 +408,6 @@ function buildHeadroomCutawayGroup(): THREE.Group {
 function buildR302GypsumSoffitCutawayGroup(): THREE.Group {
   const group = new THREE.Group()
   group.name = 'cutaway-r302-gypsum-soffit'
-  const pool = createStairsMaterialPool()
   const studMat = getTreadMaterialForSpecies('douglas-fir')
   const gypsumMat = new THREE.MeshStandardMaterial({
     color: 0xf1f5f9,
@@ -472,7 +467,6 @@ function buildR302GypsumSoffitCutawayGroup(): THREE.Group {
 function buildWinderWalklineCutawayGroup(): THREE.Group {
   const group = new THREE.Group()
   group.name = 'cutaway-winder-walkline'
-  const pool = createStairsMaterialPool()
   const oakMat = getTreadMaterialForSpecies('white-oak')
   const riserMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.75 })
   const walkLineMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.35, metalness: 0.3 })
@@ -480,8 +474,10 @@ function buildWinderWalklineCutawayGroup(): THREE.Group {
   const widthM = 1.016 // 40"
   const stepRise = 0.188 // 7.4"
   const straightTread = 0.2667 // 10.5"
+  const rInner = 0.3048 // 12" inner radius => 6.21" narrow chord (>= 6" IRC R311.7.5.2.1)
+  const rOuter = rInner + widthM
 
-  // 2 approach straight steps
+  // 2 approach straight steps advancing in +Z
   for (let i = 0; i < 2; i++) {
     const y = (i + 1) * stepRise
     const z = i * straightTread
@@ -490,43 +486,66 @@ function buildWinderWalklineCutawayGroup(): THREE.Group {
   }
 
   // 3-step 90-degree winder kite assembly (IRC R311.7.5.2.1: >=6" narrow end, >=10" at 12" walk line)
-  const pivotX = widthM * 0.5
+  const pivotX = widthM * 0.5 + rInner
   const pivotZ = 2 * straightTread
   for (let w = 0; w < 3; w++) {
     const a0 = (w * Math.PI) / 6
     const a1 = ((w + 1) * Math.PI) / 6
-    const rInner = 0.16 // > 6" min narrow depth arc
-    const rOuter = widthM + 0.16
 
+    // Negate shape Y because rotateX(-PI/2) maps (sx, sy, sz) -> (sx, sz, -sy)
     const kite = new THREE.Shape()
-    kite.moveTo(-rInner * Math.cos(a0), rInner * Math.sin(a0))
-    kite.lineTo(-rOuter * Math.cos(a0), rOuter * Math.sin(a0))
-    kite.lineTo(-rOuter * Math.cos(a1), rOuter * Math.sin(a1))
-    kite.lineTo(-rInner * Math.cos(a1), rInner * Math.sin(a1))
+    kite.moveTo(-rInner * Math.cos(a0), -rInner * Math.sin(a0))
+    kite.lineTo(-rOuter * Math.cos(a0), -rOuter * Math.sin(a0))
+    kite.lineTo(-rOuter * Math.cos(a1), -rOuter * Math.sin(a1))
+    kite.lineTo(-rInner * Math.cos(a1), -rInner * Math.sin(a1))
     kite.closePath()
 
     const geom = new THREE.ExtrudeGeometry(kite, { depth: 0.03, bevelEnabled: false })
     geom.rotateX(-Math.PI / 2)
+    geom.computeVertexNormals()
     const mesh = new THREE.Mesh(geom, oakMat)
     mesh.position.set(pivotX, (3 + w) * stepRise - 0.03, pivotZ)
+    mesh.castShadow = true
+    mesh.receiveShadow = true
     mesh.name = `WinderTread_${w + 1}`
     group.add(mesh)
+
+    // Radiating riser along leading edge a0
+    const ix = pivotX - rInner * Math.cos(a0)
+    const iz = pivotZ + rInner * Math.sin(a0)
+    const ox = pivotX - rOuter * Math.cos(a0)
+    const oz = pivotZ + rOuter * Math.sin(a0)
+    addBoxPart(
+      group,
+      [widthM, stepRise, 0.018],
+      [(ix + ox) * 0.5, (2.5 + w) * stepRise, (iz + oz) * 0.5],
+      riserMat,
+      [0, -Math.atan2(oz - iz, ox - ix), 0],
+      `WinderRiser_${w + 1}`,
+    )
   }
 
-  // 2 exit straight steps rotated 90 deg
+  // 2 exit straight steps rotated 90 deg advancing in +X
   for (let j = 0; j < 2; j++) {
     const y = (6 + j) * stepRise
-    const x = pivotX + 0.16 + (j + 0.5) * straightTread
-    addBoxPart(group, [straightTread + 0.025, 0.028, widthM], [x, y, pivotZ + widthM * 0.5], oakMat)
+    const x = pivotX + (j + 0.5) * straightTread
+    const zCenter = pivotZ + rInner + widthM * 0.5
+    addBoxPart(group, [straightTread + 0.025, 0.028, widthM], [x, y, zCenter], oakMat)
+    addBoxPart(
+      group,
+      [0.018, stepRise, widthM],
+      [pivotX + j * straightTread, y - stepRise * 0.5, zCenter],
+      riserMat,
+    )
   }
 
   // 12" (0.3048m) IRC Walk-Line locus markers across winder turn
-  const walkRadius = 0.16 + 0.3048
+  const walkRadius = rInner + 0.3048
   for (let k = 0; k <= 6; k++) {
     const ang = (k / 6) * (Math.PI / 2)
     const wx = pivotX - walkRadius * Math.cos(ang)
     const wz = pivotZ + walkRadius * Math.sin(ang)
-    const wy = (2.5 + (k / 6) * 3) * stepRise + 0.03
+    const wy = (2.5 + (k / 6) * 3) * stepRise + 0.035
     const marker = new THREE.Mesh(new THREE.SphereGeometry(0.024, 12, 12), walkLineMat)
     marker.position.set(wx, wy, wz)
     marker.name = `WalkLineMarker_${k}`
@@ -539,7 +558,6 @@ function buildWinderWalklineCutawayGroup(): THREE.Group {
 function build2FGalleryWellCutawayGroup(): THREE.Group {
   const group = new THREE.Group()
   group.name = 'cutaway-2f-gallery-well'
-  const pool = createStairsMaterialPool()
   const oakFloorMat = getTreadMaterialForSpecies('white-oak')
 
   const openingPoly: [number, number][] = [

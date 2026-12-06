@@ -326,11 +326,11 @@
       "sku": "CUT-IRC-WINDER-WL12",
       "description": "Three-step 90-degree winder turn demonstrating >=6.0\" minimum tread depth at the narrow apex and >=10.0\" tread depth along the 12\" offset walk-line locus.",
       "dimensionsMm": [
-        1882,
+        1867,
         1330,
-        2192
+        1867
       ],
-      "glbBytes": 74116,
+      "glbBytes": 83336,
       "modelPath": "./cutaway-winder-walkline.glb"
     },
     {

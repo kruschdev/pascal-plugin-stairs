@@ -45,7 +45,7 @@ export const StairsTrimmerHeaderNode = BaseNode.extend({
       [0.9652, 3.048],
       [0, 3.048],
     ]),
-  elevationY: z.number().default(2.7432),
+  elevationY: z.number().default(0),
   slabThicknessM: z.number().min(0.1).max(0.8).default(0.3048),
   trimmerDesignation: z.string().default('(2) 1-3/4" x 11-7/8" 2.0E LVL'),
   headerDesignation: z.string().default('(2) 1-3/4" x 11-7/8" 2.0E LVL'),
@@ -83,7 +83,7 @@ function computePolygonBounds(poly: ReadonlyArray<readonly [number, number]>): {
 
 export function getStairsTrimmerHeaderPorts(node: StairsTrimmerHeaderNode): NodePort[] {
   const ox = finiteOr(node.position[0], 0)
-  const oy = finiteOr(node.position[1], 0) + finiteOr(node.elevationY, 2.7432)
+  const oy = finiteOr(node.position[1], 0) + finiteOr(node.elevationY, 0)
   const oz = finiteOr(node.position[2], 0)
   const soffitY = oy - Math.max(0.1, finiteOr(node.slabThicknessM, 0.3048))
   const bounds = computePolygonBounds(node.openingPolygon)
@@ -123,13 +123,9 @@ export function buildStairsTrimmerHeaderGeometry(
           [0, 3.048],
         ]
 
-  const invokeTrimmer = buildTrimmerHeader3D as unknown as (
-    options: Record<string, unknown>,
-  ) => Group
-
-  const built = invokeTrimmer({
+  const built = buildTrimmerHeader3D({
     openingPolygon: sanitizedPoly,
-    elevationY: finiteOr(node.elevationY, 2.7432),
+    elevationY: finiteOr(node.elevationY, 0),
     slabThicknessM: Math.max(0.1, finiteOr(node.slabThicknessM, 0.3048)),
     trimmerDesignation: node.trimmerDesignation,
     headerDesignation: node.headerDesignation,
@@ -212,7 +208,7 @@ export const stairsTrimmerHeaderRenderDefinition: NodeDefinition<typeof StairsTr
       [0.9652, 3.048],
       [0, 3.048],
     ],
-    elevationY: 2.7432,
+    elevationY: 0,
     slabThicknessM: 0.3048,
     trimmerDesignation: '(2) 1-3/4" x 11-7/8" 2.0E LVL',
     headerDesignation: '(2) 1-3/4" x 11-7/8" 2.0E LVL',

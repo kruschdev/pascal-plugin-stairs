@@ -69,7 +69,7 @@ for (const part of STAIRS_CAD_CATALOG) {
     id: part.id,
     name: part.name,
     category: part.category,
-    codeRef: (part as Record<string, unknown>).codeRef as string ?? part.ircCodeRef,
+    codeRef: part.ircCodeRef,
     sku: part.sku,
     description: part.description,
     dimensionsMm,

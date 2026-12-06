@@ -188,7 +188,11 @@ export function generateStairsBom(
     )
     const baseY = levelId ? (levelWorldY.get(levelId) ?? 0) : 0
     const assembly = all.find(
-      (n) => n && n.type === 'stairs:assembly' && n.stairId === stairId && n.visible !== false,
+      (n) =>
+        n &&
+        n.type === 'stairs:assembly' &&
+        (n.targetStairId === stairId || n.stairId === stairId) &&
+        n.visible !== false,
     )
     const stairNodeIds = assembly?.id ? [stairId, String(assembly.id)] : [stairId]
 
@@ -262,15 +266,20 @@ export function generateStairsBom(
         codeRef: 'IRC R502.10 / DCA 6',
         nodeIds: stairNodeIds,
       })
+      const connSpec =
+        sizing.stringerConnectorSku === STAIR_HARDWARE_CATALOG['HUS210-2'].sku ||
+        sizing.stringerConnectorSku === 'HUS210-2'
+          ? STAIR_HARDWARE_CATALOG['HUS210-2']
+          : STAIR_HARDWARE_CATALOG.LSCZ
       addLine({
-        sku: STAIR_HARDWARE_CATALOG.LSCZ.sku,
-        name: STAIR_HARDWARE_CATALOG.LSCZ.name,
+        sku: connSpec.sku,
+        name: connSpec.name,
         category: 'trimmer-headers-hangers',
-        csiMasterFormat: STAIR_HARDWARE_CATALOG.LSCZ.csiMasterFormat,
+        csiMasterFormat: connSpec.csiMasterFormat,
         unit: 'ea',
         quantity: sizing.stringerCount * Math.max(1, flightSegs.length),
-        unitCostUsd: STAIR_HARDWARE_CATALOG.LSCZ.unitCostUsd,
-        codeRef: STAIR_HARDWARE_CATALOG.LSCZ.codeRef,
+        unitCostUsd: connSpec.unitCostUsd,
+        codeRef: connSpec.codeRef,
         nodeIds: stairNodeIds,
       })
     }
@@ -332,7 +341,12 @@ export function generateStairsBom(
     const guardSpec = GUARD_STYLE_CATALOG[guardStyleKey]
     const slopedLenFt =
       flightSegs.reduce((acc, f) => acc + Math.hypot(f.length, f.height), 0) * METERS_TO_FEET
-    const railMode = typeof stair.railingMode === 'string' ? stair.railingMode : 'both'
+    const railMode =
+      typeof assembly?.openGuardSide === 'string'
+        ? assembly.openGuardSide
+        : typeof stair.railingMode === 'string'
+          ? stair.railingMode
+          : 'both'
     const openSideFactor = railMode === 'both' ? 2 : railMode === 'none' ? 0 : 1
 
     if (openSideFactor > 0 && slopedLenFt > 0.5) {
@@ -360,14 +374,26 @@ export function generateStairsBom(
       })
     }
 
-    if (assembly?.hasWallHandrail !== false && slopedLenFt > 0.5) {
+    const defaultWallSide =
+      railMode === 'both' || railMode === 'none' ? 'none' : 'left'
+    const effectiveWallSide =
+      typeof assembly?.wallHandrailSide === 'string'
+        ? assembly.wallHandrailSide
+        : defaultWallSide
+    const wallRailFactor =
+      assembly?.hasWallHandrail === false || effectiveWallSide === 'none'
+        ? 0
+        : effectiveWallSide === 'both'
+          ? 2
+          : 1
+    if (wallRailFactor > 0 && slopedLenFt > 0.5) {
       addLine({
         sku: STAIR_HARDWARE_CATALOG.WALL_HANDRAIL_OAK.sku,
         name: STAIR_HARDWARE_CATALOG.WALL_HANDRAIL_OAK.name,
         category: 'guards-balustrades',
         csiMasterFormat: STAIR_HARDWARE_CATALOG.WALL_HANDRAIL_OAK.csiMasterFormat,
         unit: 'lf',
-        quantity: slopedLenFt,
+        quantity: slopedLenFt * wallRailFactor,
         unitCostUsd: STAIR_HARDWARE_CATALOG.WALL_HANDRAIL_OAK.unitCostPerLfUsd,
         codeRef: STAIR_HARDWARE_CATALOG.WALL_HANDRAIL_OAK.codeRef,
         nodeIds: stairNodeIds,
@@ -378,7 +404,7 @@ export function generateStairsBom(
         category: 'guards-balustrades',
         csiMasterFormat: STAIR_HARDWARE_CATALOG.WALL_HANDRAIL_BRACKET.csiMasterFormat,
         unit: 'ea',
-        quantity: Math.max(2, Math.ceil(slopedLenFt / 4)),
+        quantity: Math.max(2, Math.ceil((slopedLenFt * wallRailFactor) / 4)),
         unitCostUsd: STAIR_HARDWARE_CATALOG.WALL_HANDRAIL_BRACKET.unitCostUsd,
         codeRef: STAIR_HARDWARE_CATALOG.WALL_HANDRAIL_BRACKET.codeRef,
         nodeIds: stairNodeIds,
@@ -461,7 +487,9 @@ export function generateStairsBom(
       codeRef: STAIR_HARDWARE_CATALOG.TRIMMER_LVL_2PLY.codeRef,
       nodeIds,
     })
-    const useHeavy = hdr.hangerSku === STAIR_HARDWARE_CATALOG.HHUS410.sku
+    const rawHangerSku = String(hdr.headerHangerSku ?? hdr.hangerSku ?? '')
+    const useHeavy =
+      rawHangerSku === STAIR_HARDWARE_CATALOG.HHUS410.sku || rawHangerSku === 'HHUS410'
     const hanger = useHeavy
       ? STAIR_HARDWARE_CATALOG.HHUS410
       : STAIR_HARDWARE_CATALOG['HUS210-2']
@@ -626,10 +654,15 @@ export function generateStairsSchedulePack(
       stair as SceneNodeLike,
       nodes as Readonly<Record<string, SceneNodeLike>>,
     )
-    const levelNode = levelId ? nodes[levelId] : undefined
+    const levelNode =
+      levelId && Object.prototype.hasOwnProperty.call(nodes, levelId) ? nodes[levelId] : undefined
     const baseY = levelId ? (levelWorldY.get(levelId) ?? 0) : 0
     const assembly = all.find(
-      (n) => n && n.type === 'stairs:assembly' && n.stairId === stairId && n.visible !== false,
+      (n) =>
+        n &&
+        n.type === 'stairs:assembly' &&
+        (n.targetStairId === stairId || n.stairId === stairId) &&
+        n.visible !== false,
     )
 
     const segNodes = collectOrderedStairSegments(stair, nodes)
@@ -678,25 +711,34 @@ export function generateStairsSchedulePack(
         ? 'IBC-2024'
         : 'IRC-2024')
 
+    const constructionStyle: StairConstructionStyle =
+      (assembly?.constructionStyle as StairConstructionStyle | undefined) ?? 'oak-stringer'
+    const treadSpecies: StairTreadSpecies =
+      (assembly?.treadSpecies as StairTreadSpecies | undefined) ??
+      (constructionStyle === 'poured-concrete' ? 'concrete' : 'white-oak')
+    const underStairSoffit: UnderStairSoffitKind =
+      (assembly?.underStairSoffit as UnderStairSoffitKind | undefined) ??
+      (constructionStyle === 'poured-concrete' || constructionStyle === 'pt-exterior-deck'
+        ? 'none'
+        : 'half-inch-gypsum')
+
     return {
       stairId,
       mark: `ST-${idx + 1}`,
       name: String(stair.name ?? stairId),
       levelName: String(levelNode?.name ?? levelId ?? 'Level 1'),
       codeEdition,
-      constructionStyle:
-        (assembly?.constructionStyle as StairConstructionStyle | undefined) ?? 'oak-stringer',
-      treadSpecies: (assembly?.treadSpecies as StairTreadSpecies | undefined) ?? 'white-oak',
+      constructionStyle,
+      treadSpecies,
       stringerStock: sizing.stringerStock,
-      stringerCount: sizing.stringerCount,
+      stringerCount: constructionStyle === 'poured-concrete' ? 0 : sizing.stringerCount,
       effectiveThroatIn: sizing.effectiveThroatIn,
       totalRisers,
       riserHeightIn: round2(maxRiserM / INCH_M),
       treadDepthIn: round2(minTreadM / INCH_M),
       clearWidthIn: round2(minWidthM / INCH_M),
       totalRiseFt: round4(totalRiseM * METERS_TO_FEET),
-      underStairSoffit:
-        (assembly?.underStairSoffit as UnderStairSoffitKind | undefined) ?? 'half-inch-gypsum',
+      underStairSoffit,
     }
   })
 

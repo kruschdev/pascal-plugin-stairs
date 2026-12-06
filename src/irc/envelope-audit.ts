@@ -60,7 +60,7 @@ function resolveNodeLevelId(node, nodes) {
     if (cur.id && visited.has(cur.id)) return null
     if (cur.id) visited.add(cur.id)
     const pid = cur.levelId ?? cur.parentId
-    if (!pid || !nodes[pid]) return null
+    if (!pid || !Object.prototype.hasOwnProperty.call(nodes, pid) || !nodes[pid]) return null
     if (nodes[pid].type === 'level') return pid
     cur = nodes[pid]
   }
@@ -91,15 +91,20 @@ export function computeRoofSegmentPolygon2D(
   seg: Record<string, any>,
   nodes: Readonly<Record<string, any>>,
 ): Array<[number, number]> {
-  const parentRoof = nodes[seg.parentId]
+  const parentRoof =
+    typeof seg?.parentId === 'string' && Object.prototype.hasOwnProperty.call(nodes, seg.parentId)
+      ? nodes[seg.parentId]
+      : undefined
   const roofPos = Array.isArray(parentRoof?.position) ? parentRoof.position.map(Number) : [0, 0, 0]
   const segPos = Array.isArray(seg?.position) ? seg.position.map(Number) : [0, 0, 0]
-  const cx = (segPos[0] || 0) + (roofPos[0] || 0)
-  const cz = (segPos[2] || 0) + (roofPos[2] || 0)
-  const rot = Number(seg.rotation ?? parentRoof?.rotation ?? 0)
-  const overhang = Math.max(0.04, Number(seg.overhang ?? 0.08))
-  const hw = Number(seg.width ?? 4) / 2 + overhang
-  const hd = Number(seg.depth ?? 4) / 2 + overhang
+  const roofRot = finiteOr(parentRoof?.rotation, 0)
+  const [rotSegX, rotSegZ] = rotateStairXZ(segPos[0] || 0, segPos[2] || 0, roofRot)
+  const cx = (roofPos[0] || 0) + rotSegX
+  const cz = (roofPos[2] || 0) + rotSegZ
+  const rot = roofRot + finiteOr(seg?.rotation, 0)
+  const overhang = Math.max(0.04, finiteOr(seg?.overhang, 0.08))
+  const hw = finiteOr(seg?.width, 4) / 2 + overhang
+  const hd = finiteOr(seg?.depth, 4) / 2 + overhang
 
   return [
     [-hw, -hd],
@@ -183,10 +188,11 @@ function parseViewerCustomSoffits(viewerSource) {
  */
 export function auditSceneEnvelope(
   scene: { nodes?: Readonly<Record<string, any>> } | Readonly<Record<string, any>>,
-  opts: { viewerSource?: string } = {},
+  opts: { viewerSource?: string; meta?: Record<string, any> | null } = {},
 ): {
+  ok: boolean
   findings: Array<{ code: string; severity: 'error' | 'warning' | 'info'; message: string; routeTo?: string; details?: Record<string, any> }>
-  summary: Record<string, any>
+  summary: { errorCount: number; warningCount: number; totalFindings: number }
 } {
   if (scene && !('nodes' in scene)) {
     scene = { nodes: scene }
@@ -465,22 +471,30 @@ export function auditSceneEnvelope(
       }
 
       if (uncoveredPts.length >= 2) {
-        const xs = uncoveredPts.map((p) => p[0])
-        const zs = uncoveredPts.map((p) => p[1])
+        let gMinX = Number.POSITIVE_INFINITY
+        let gMaxX = Number.NEGATIVE_INFINITY
+        let gMinZ = Number.POSITIVE_INFINITY
+        let gMaxZ = Number.NEGATIVE_INFINITY
+        for (const [ux, uz] of uncoveredPts) {
+          if (ux < gMinX) gMinX = ux
+          if (ux > gMaxX) gMaxX = ux
+          if (uz < gMinZ) gMinZ = uz
+          if (uz > gMaxZ) gMaxZ = uz
+        }
         findings.push({
           code: 'ENV-SHELL-01',
           severity: 'error',
           routeTo: '/build-house',
-          message: `Open-sky step-back gap above '${lowerLvl.name}' in '${bName}': ${uncoveredPts.length} interior cell(s) (X=[${Math.min(...xs).toFixed(2)}..${Math.max(...xs).toFixed(2)}], Z=[${Math.min(...zs).toFixed(2)}..${Math.max(...zs).toFixed(2)}]) lack an upper slab, balcony deck, or low roof.`,
+          message: `Open-sky step-back gap above '${lowerLvl.name}' in '${bName}': ${uncoveredPts.length} interior cell(s) (X=[${gMinX.toFixed(2)}..${gMaxX.toFixed(2)}], Z=[${gMinZ.toFixed(2)}..${gMaxZ.toFixed(2)}]) lack an upper slab, balcony deck, or low roof.`,
           details: {
             building: bName,
             lowerLevel: lowerLvl.name,
             uncoveredCellCount: uncoveredPts.length,
             gapBounds: {
-              minX: Math.min(...xs),
-              maxX: Math.max(...xs),
-              minZ: Math.min(...zs),
-              maxZ: Math.max(...zs),
+              minX: gMinX,
+              maxX: gMaxX,
+              minZ: gMinZ,
+              maxZ: gMaxZ,
             },
             lowerBaseY,
           },
@@ -516,13 +530,21 @@ export function auditSceneEnvelope(
           }
         }
         if (unroofedPts.length >= 2) {
-          const xs = unroofedPts.map((p) => p[0])
-          const zs = unroofedPts.map((p) => p[1])
+          let rMinX = Number.POSITIVE_INFINITY
+          let rMaxX = Number.NEGATIVE_INFINITY
+          let rMinZ = Number.POSITIVE_INFINITY
+          let rMaxZ = Number.NEGATIVE_INFINITY
+          for (const [rx, rz] of unroofedPts) {
+            if (rx < rMinX) rMinX = rx
+            if (rx > rMaxX) rMaxX = rx
+            if (rz < rMinZ) rMinZ = rz
+            if (rz > rMaxZ) rMaxZ = rz
+          }
           findings.push({
             code: 'ENV-ROOF-01',
             severity: 'error',
             routeTo: '/build-house',
-            message: `Top storey '${topLvl.name}' in '${bName}' has ${unroofedPts.length} interior cell(s) uncovered by any RoofSegmentNode (X=[${Math.min(...xs).toFixed(2)}..${Math.max(...xs).toFixed(2)}], Z=[${Math.min(...zs).toFixed(2)}..${Math.max(...zs).toFixed(2)}]).`,
+            message: `Top storey '${topLvl.name}' in '${bName}' has ${unroofedPts.length} interior cell(s) uncovered by any RoofSegmentNode (X=[${rMinX.toFixed(2)}..${rMaxX.toFixed(2)}], Z=[${rMinZ.toFixed(2)}..${rMaxZ.toFixed(2)}]).`,
             details: {
               building: bName,
               topLevel: topLvl.name,
@@ -707,8 +729,15 @@ export function auditSceneEnvelope(
     }
   }
 
+  const errorCount = findings.filter((f) => f.severity === 'error').length
+  const warningCount = findings.filter((f) => f.severity === 'warning').length
   return {
-    ok: findings.filter((f) => f.severity === 'error').length === 0,
+    ok: errorCount === 0,
     findings,
+    summary: {
+      errorCount,
+      warningCount,
+      totalFindings: findings.length,
+    },
   }
 }

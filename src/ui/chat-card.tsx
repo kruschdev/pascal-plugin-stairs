@@ -21,9 +21,9 @@ function extractResultObject(props: Record<string, unknown>): Record<string, unk
   if (typeof raw === 'string') {
     try {
       const parsed = JSON.parse(raw) as unknown
-      return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : { summary: raw }
+      return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : { text: raw }
     } catch {
-      return { summary: raw }
+      return { text: raw }
     }
   }
   return raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
@@ -32,42 +32,66 @@ function extractResultObject(props: Record<string, unknown>): Record<string, unk
 export default function StairsChatCard(props: ChatToolCardProps): React.ReactElement {
   const rawProps = props as unknown as Record<string, unknown>
   const toolName = String(rawProps.toolName ?? rawProps.name ?? 'stairs_solve_and_place')
-  const meta = TOOL_LABELS[toolName] ?? { title: 'Stairs Engineering Result', tab: 'flights' as ScheduleTabId }
+  const meta = Object.prototype.hasOwnProperty.call(TOOL_LABELS, toolName)
+    ? TOOL_LABELS[toolName]!
+    : { title: 'Stairs Engineering Result', tab: 'flights' as ScheduleTabId }
+
   const payload = extractResultObject(rawProps)
+  const inner =
+    payload.data && typeof payload.data === 'object'
+      ? (payload.data as Record<string, unknown>)
+      : payload
 
   const summaryText =
-    typeof payload.summary === 'string'
-      ? payload.summary
-      : typeof payload.message === 'string'
-        ? payload.message
-        : null
-
-  const totalCost =
-    typeof payload.totalCostUsd === 'number'
-      ? payload.totalCostUsd
-      : typeof payload.grandTotalUsd === 'number'
-        ? payload.grandTotalUsd
-        : null
-
-  const passStatus =
-    typeof payload.compliant === 'boolean'
-      ? payload.compliant
-      : typeof payload.passed === 'boolean'
-        ? payload.passed
-        : typeof payload.failCount === 'number'
-          ? payload.failCount === 0
+    typeof payload.text === 'string'
+      ? payload.text
+      : typeof payload.summary === 'string'
+        ? payload.summary
+        : typeof payload.message === 'string'
+          ? payload.message
           : null
 
+  const rawCost =
+    inner.totalMaterialCostUsd ??
+    inner.totalCostUsd ??
+    inner.grandTotalUsd ??
+    payload.totalMaterialCostUsd ??
+    payload.totalCostUsd
+  const totalCost = typeof rawCost === 'number' && Number.isFinite(rawCost) ? rawCost : null
+
+  const passStatus =
+    typeof inner.passed === 'boolean'
+      ? inner.passed
+      : typeof inner.compliant === 'boolean'
+        ? inner.compliant
+        : typeof inner.errorCount === 'number'
+          ? inner.errorCount === 0
+          : typeof inner.auditErrorCount === 'number'
+            ? inner.auditErrorCount === 0
+            : typeof payload.passed === 'boolean'
+              ? payload.passed
+              : null
+
   const metrics: Array<{ label: string; value: string }> = []
-  if (typeof payload.archetype === 'string') metrics.push({ label: 'Archetype', value: payload.archetype })
-  if (typeof payload.totalRisers === 'number') metrics.push({ label: 'Risers', value: String(payload.totalRisers) })
-  if (typeof payload.riserHeightIn === 'number') {
-    metrics.push({ label: 'Riser', value: `${payload.riserHeightIn.toFixed(2)}"` })
+  const archetype = inner.archetype ?? inner.layout
+  if (typeof archetype === 'string') {
+    metrics.push({ label: 'Archetype', value: archetype })
   }
-  if (typeof payload.treadDepthIn === 'number') {
-    metrics.push({ label: 'Going', value: `${payload.treadDepthIn.toFixed(2)}"` })
+  const risers = inner.totalSteps ?? inner.totalRisers
+  if (typeof risers === 'number' && Number.isFinite(risers)) {
+    metrics.push({ label: 'Risers', value: String(risers) })
   }
-  if (totalCost !== null) metrics.push({ label: 'Est. BOM', value: formatUsd(totalCost) })
+  const stepRiseIn = inner.stepRiseIn ?? inner.riserHeightIn
+  if (typeof stepRiseIn === 'number' && Number.isFinite(stepRiseIn)) {
+    metrics.push({ label: 'Riser', value: `${stepRiseIn.toFixed(2)}"` })
+  }
+  const treadDepthIn = inner.treadDepthIn
+  if (typeof treadDepthIn === 'number' && Number.isFinite(treadDepthIn)) {
+    metrics.push({ label: 'Going', value: `${treadDepthIn.toFixed(2)}"` })
+  }
+  if (totalCost !== null) {
+    metrics.push({ label: 'Est. BOM', value: formatUsd(totalCost) })
+  }
 
   return (
     <div data-plugin-id={STAIRS_PLUGIN_ID} className="flex flex-col gap-2 rounded border p-3 text-xs">

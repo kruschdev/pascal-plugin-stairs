@@ -75,12 +75,12 @@ export type StairAuditReport = {
   summaries: StairAuditSummary[]
 }
 
-function segmentsProperlyIntersect2D(
+function segmentProperIntersectionFraction(
   a0: ReadonlyArray<number>,
   a1: ReadonlyArray<number>,
   b0: ReadonlyArray<number>,
   b1: ReadonlyArray<number>,
-): boolean {
+): number | null {
   const cross = (o: ReadonlyArray<number>, p: ReadonlyArray<number>, q: ReadonlyArray<number>) =>
     (finiteOr(p[0], 0) - finiteOr(o[0], 0)) * (finiteOr(q[1], 0) - finiteOr(o[1], 0)) -
     (finiteOr(p[1], 0) - finiteOr(o[1], 0)) * (finiteOr(q[0], 0) - finiteOr(o[0], 0))
@@ -88,10 +88,11 @@ function segmentsProperlyIntersect2D(
   const d2 = cross(a0, a1, b1)
   const d3 = cross(b0, b1, a0)
   const d4 = cross(b0, b1, a1)
-  return (
+  const intersects =
     ((d1 > 1e-4 && d2 < -1e-4) || (d1 < -1e-4 && d2 > 1e-4)) &&
     ((d3 > 1e-4 && d4 < -1e-4) || (d3 < -1e-4 && d4 > 1e-4))
-  )
+  if (!intersects) return null
+  return d3 / (d3 - d4)
 }
 
 function unwrapSceneNodes(
@@ -174,7 +175,11 @@ export function auditSceneStairs(
     const stairId = String(stair.id)
     const stairName = String(stair.name ?? stairId)
     const assembly = all.find(
-      (n) => n && n.type === 'stairs:assembly' && n.stairId === stairId && n.visible !== false,
+      (n) =>
+        n &&
+        n.type === 'stairs:assembly' &&
+        (n.targetStairId === stairId || n.stairId === stairId) &&
+        n.visible !== false,
     )
     const stairEdition: StairCodeEdition =
       opts.codeEdition ??
@@ -187,11 +192,13 @@ export function auditSceneStairs(
       stair as SceneNodeLike,
       nodes as Readonly<Record<string, SceneNodeLike>>,
     )
-    const levelNode = levelId ? nodes[levelId] : null
+    const levelNode =
+      levelId && Object.prototype.hasOwnProperty.call(nodes, levelId) ? nodes[levelId] : null
     const buildingId = typeof levelNode?.parentId === 'string' ? levelNode.parentId : null
-    const bldgLevels = (buildingId ? (levelsByBuilding.get(buildingId) ?? []) : []).filter(
-      (l) => !isRoofCarrierOnlyLevel(l, nodes),
-    )
+    const rawBldgLevels = buildingId
+      ? (levelsByBuilding.get(buildingId) ?? [])
+      : ([...levelsByBuilding.values()].find((lvls) => lvls.some((l) => l.id === levelId)) ?? [])
+    const bldgLevels = rawBldgLevels.filter((l) => !isRoofCarrierOnlyLevel(l, nodes))
     const srcIdx = levelId ? bldgLevels.findIndex((l) => l.id === levelId) : -1
     const upperLevel =
       srcIdx >= 0 && srcIdx + 1 < bldgLevels.length ? bldgLevels[srcIdx + 1] : null
@@ -233,12 +240,13 @@ export function auditSceneStairs(
 
     // STR-IRC-01: Riser height bounds & variance <= 3/8"
     if (maxRiser > limits.maxRiserM + 5e-4 || minRiser < limits.minRiserM - 5e-4) {
+      const offendingRiser = maxRiser > limits.maxRiserM + 5e-4 ? maxRiser : minRiser
       findings.push({
         code: 'STR-IRC-01',
         severity: 'error',
         stairId,
         routeTo: '/build-stairs',
-        message: `Stair '${stairName}' riser ${(maxRiser / INCH_M).toFixed(2)}" violates ${stairEdition} riser bounds (${(limits.minRiserM / INCH_M).toFixed(2)}"–${(limits.maxRiserM / INCH_M).toFixed(2)}").`,
+        message: `Stair '${stairName}' riser ${(offendingRiser / INCH_M).toFixed(2)}" violates ${stairEdition} riser bounds (${(limits.minRiserM / INCH_M).toFixed(2)}"–${(limits.maxRiserM / INCH_M).toFixed(2)}").`,
         details: {
           maxRiserIn: round4(maxRiser / INCH_M),
           minRiserIn: round4(minRiser / INCH_M),
@@ -256,21 +264,32 @@ export function auditSceneStairs(
     }
 
     // STR-IRC-02: Tread depth >= minTreadM (and winder walk-line going)
-    if (minTread < limits.minTreadM - 1e-3) {
+    const straightFlightSegs = flightSegs.filter((s) => s.segmentType !== 'winder')
+    const minStraightTread =
+      straightFlightSegs.length > 0
+        ? Math.min(...straightFlightSegs.map((s) => s.stepRunM))
+        : minTread
+    if (straightFlightSegs.length > 0 && minStraightTread < limits.minTreadM - 1e-3) {
       findings.push({
         code: 'STR-IRC-02',
         severity: 'error',
         stairId,
         routeTo: '/build-stairs',
-        message: `Stair '${stairName}' tread depth ${(minTread / INCH_M).toFixed(2)}" violates ${stairEdition} minimum ${(limits.minTreadM / INCH_M).toFixed(2)}" going.`,
-        details: { minTreadIn: round4(minTread / INCH_M) },
+        message: `Stair '${stairName}' tread depth ${(minStraightTread / INCH_M).toFixed(2)}" violates ${stairEdition} minimum ${(limits.minTreadM / INCH_M).toFixed(2)}" going.`,
+        details: { minTreadIn: round4(minStraightTread / INCH_M) },
       })
     }
     for (const wSeg of flightSegs.filter((s) => s.segmentType === 'winder')) {
-      const walkRadiusM = Math.min(wSeg.width, 12.0 * INCH_M)
-      const arcAtWalkLineM = (Math.PI / 2) * Math.max(0.3048, walkRadiusM)
+      const rawSeg = Object.prototype.hasOwnProperty.call(nodes, wSeg.id)
+        ? nodes[wSeg.id]
+        : undefined
+      const boxScale = Math.min(1, wSeg.length / Math.max(0.1, wSeg.width))
+      const innerR = finiteOr(rawSeg?.innerRadiusM, 12.0 * INCH_M) * boxScale
+      const outerR = innerR + wSeg.width * boxScale
+      const walkRadiusM = Math.min(outerR, innerR + 12.0 * INCH_M)
+      const arcAtWalkLineM = (Math.PI / 2) * walkRadiusM
       const winderWalkTreadM =
-        wSeg.stepCount > 0 ? Math.max(wSeg.stepRunM, arcAtWalkLineM / wSeg.stepCount) : wSeg.length
+        wSeg.stepCount > 0 ? arcAtWalkLineM / wSeg.stepCount : wSeg.length
       if (winderWalkTreadM < limits.minWinderWalkLineTreadM - 1e-3) {
         findings.push({
           code: 'STR-IRC-02',
@@ -308,7 +327,11 @@ export function auditSceneStairs(
     // STR-IRC-05: Upper slab headroom cutout (6'-8" = 2.032m) & walkable top arrival slab
     if (upperLevel && upperY !== null) {
       const upperSlabs = all.filter(
-        (n) => n?.type === 'slab' && n.parentId === upperLevel.id && Array.isArray(n.polygon),
+        (n) =>
+          n?.type === 'slab' &&
+          n.visible !== false &&
+          n.parentId === upperLevel.id &&
+          Array.isArray(n.polygon),
       )
       if (upperSlabs.length > 0) {
         let blockedTreads = 0
@@ -349,11 +372,11 @@ export function auditSceneStairs(
           })
         }
 
-        const lastFlight = flightSegs.at(-1)
-        if (lastFlight) {
-          const [dirX, dirZ] = rotateStairXZ(0, 1, lastFlight.worldRotation)
-          const arriveX = lastFlight.endWorld[0] + dirX * 0.35
-          const arriveZ = lastFlight.endWorld[2] + dirZ * 0.35
+        const exitSeg = worldSegs.at(-1) ?? flightSegs.at(-1)
+        if (exitSeg) {
+          const [dirX, dirZ] = rotateStairXZ(0, 1, exitSeg.worldRotation)
+          const arriveX = exitSeg.endWorld[0] + dirX * 0.35
+          const arriveZ = exitSeg.endWorld[2] + dirZ * 0.35
           const onSolidUpperSlab = upperSlabs.some((sl) => {
             const inOuter = pointInPolygon2D(arriveX, arriveZ, sl.polygon as Vec2[], 0.05)
             const inHole =
@@ -376,7 +399,10 @@ export function auditSceneStairs(
 
     // STR-IRC-06: Intermediate landing dimension >= 36"/44" & flight centerline wall-slice check
     for (const lSeg of landingSegs) {
-      const segName = String(lSeg.name ?? nodes[lSeg.id]?.name ?? '')
+      const rawLSeg = Object.prototype.hasOwnProperty.call(nodes, lSeg.id)
+        ? nodes[lSeg.id]
+        : undefined
+      const segName = String(lSeg.name ?? rawLSeg?.name ?? '')
       if (/bridge|gap/i.test(segName)) continue
       const minDim = Math.min(lSeg.width, lSeg.length)
       if (minDim < limits.minLandingM - 0.02) {
@@ -393,6 +419,7 @@ export function auditSceneStairs(
     const levelWalls = all.filter(
       (n) =>
         n?.type === 'wall' &&
+        n.visible !== false &&
         n.parentId === levelId &&
         Array.isArray(n.start) &&
         Array.isArray(n.end),
@@ -403,40 +430,69 @@ export function auditSceneStairs(
         const p0 = [fSeg.startWorld[0] + dirX * 0.12, fSeg.startWorld[2] + dirZ * 0.12]
         const p1 = [fSeg.endWorld[0] - dirX * 0.12, fSeg.endWorld[2] - dirZ * 0.12]
         for (const w of levelWalls) {
-          if (segmentsProperlyIntersect2D(p0, p1, w.start, w.end)) {
-            findings.push({
-              code: 'STR-IRC-06',
-              severity: 'error',
-              stairId,
-              routeTo: '/build-stairs',
-              message: `Stair '${stairName}' flight slices directly through wall '${String(w.name ?? w.id)}'.`,
-            })
-          }
+          const hitFrac = segmentProperIntersectionFraction(p0, p1, w.start, w.end)
+          if (hitFrac === null) continue
+          const alongFlightM = 0.12 + hitFrac * (fSeg.length - 0.24)
+          const flightSoffitAtHitY =
+            fSeg.yStart + (alongFlightM / fSeg.length) * fSeg.height - 0.16
+          const wallTopY = baseY + finiteOr(w.height, 2.743)
+          // Exempt low under-stair closet / knee walls that stay strictly beneath this flight's sloped carriage
+          if (wallTopY <= Math.max(fSeg.yStart, flightSoffitAtHitY) + 0.02) continue
+          findings.push({
+            code: 'STR-IRC-06',
+            severity: 'error',
+            stairId,
+            routeTo: '/build-stairs',
+            message: `Stair '${stairName}' flight slices directly through wall '${String(w.name ?? w.id)}'.`,
+          })
         }
       }
     }
 
-    // STR-IRC-08: Single flight vertical rise <= 151" (IRC R311.7.3) / 144" (IBC 1011.8)
-    for (const fSeg of flightSegs) {
-      if (fSeg.height > limits.maxFlightRiseM + 1e-3) {
-        findings.push({
-          code: 'STR-IRC-08',
-          severity: 'error',
-          stairId,
-          routeTo: '/build-stairs',
-          message: `Stair '${stairName}' uninterrupted flight rise ${(fSeg.height / INCH_M).toFixed(1)}" exceeds ${stairEdition} maximum ${(limits.maxFlightRiseM / INCH_M).toFixed(0)}" between landings.`,
-        })
+    // STR-IRC-08: Uninterrupted vertical rise between landings <= 151" (IRC R311.7.3) / 144" (IBC 1011.8)
+    let uninterruptedRiseM = 0
+    for (let sIdx = 0; sIdx <= worldSegs.length; sIdx++) {
+      const seg = worldSegs[sIdx]
+      const isBreak = !seg || seg.segmentType === 'landing'
+      if (!isBreak) {
+        uninterruptedRiseM += seg.height
+      } else {
+        if (uninterruptedRiseM > limits.maxFlightRiseM + 1e-3) {
+          findings.push({
+            code: 'STR-IRC-08',
+            severity: 'error',
+            stairId,
+            routeTo: '/build-stairs',
+            message: `Stair '${stairName}' uninterrupted flight rise ${(uninterruptedRiseM / INCH_M).toFixed(1)}" exceeds ${stairEdition} maximum ${(limits.maxFlightRiseM / INCH_M).toFixed(0)}" between landings.`,
+          })
+        }
+        uninterruptedRiseM = 0
       }
     }
 
     // STR-IRC-09: Guard height & 4" sphere opening on open stair drops > 30" (0.762m) and assembly metadata
-    if (totalRise > 30 * INCH_M && stair.railingMode === 'none' && (!assembly || assembly.hasWallHandrail === false)) {
+    const effectiveGuardSide =
+      typeof assembly?.openGuardSide === 'string'
+        ? assembly.openGuardSide
+        : typeof stair.railingMode === 'string'
+          ? stair.railingMode
+          : 'both'
+    const effectiveWallSide =
+      assembly?.hasWallHandrail === false
+        ? 'none'
+        : typeof assembly?.wallHandrailSide === 'string'
+          ? assembly.wallHandrailSide
+          : effectiveGuardSide === 'both' || effectiveGuardSide === 'none'
+            ? 'none'
+            : 'left'
+
+    if (totalRise > 30 * INCH_M && effectiveGuardSide === 'none' && effectiveWallSide === 'none') {
       findings.push({
         code: 'STR-IRC-09',
         severity: 'warning',
         stairId,
         routeTo: '/build-stairs',
-        message: `Stair '${stairName}' rises ${(totalRise / INCH_M).toFixed(1)}" (> 30") with railingMode='none' and no guard/handrail protection.`,
+        message: `Stair '${stairName}' rises ${(totalRise / INCH_M).toFixed(1)}" (> 30") with no open-side guard or handrail protection.`,
       })
     }
     if (assembly) {
@@ -467,30 +523,32 @@ export function auditSceneStairs(
     }
 
     // STR-IRC-10: Handrail graspability & 34"–38" height when totalSteps >= handrailMinRisers
-    if (assembly && totalSteps >= limits.handrailMinRisers) {
-      if (assembly.hasWallHandrail === false && stair.railingMode === 'none') {
+    if (totalSteps >= limits.handrailMinRisers) {
+      if (effectiveGuardSide === 'none' && effectiveWallSide === 'none') {
         findings.push({
           code: 'STR-IRC-10',
           severity: 'error',
           stairId,
-          nodeId: String(assembly.id),
+          ...(assembly?.id ? { nodeId: String(assembly.id) } : {}),
           routeTo: '/build-stairs',
           message: `Stair '${stairName}' has ${totalSteps} risers (>= ${limits.handrailMinRisers}) without a graspable handrail (IRC R311.7.8 / IBC 1011.11).`,
         })
       }
-      const hrHeightM = finiteOr(assembly.handrailHeightM, 36 * INCH_M)
-      if (
-        hrHeightM < limits.minHandrailHeightM - 1e-3 ||
-        hrHeightM > limits.maxHandrailHeightM + 1e-3
-      ) {
-        findings.push({
-          code: 'STR-IRC-10',
-          severity: 'error',
-          stairId,
-          nodeId: String(assembly.id),
-          routeTo: '/build-stairs',
-          message: `Stair '${stairName}' handrail height ${(hrHeightM / INCH_M).toFixed(1)}" must be between 34.0" and 38.0" above tread nosings.`,
-        })
+      if (assembly) {
+        const hrHeightM = finiteOr(assembly.handrailHeightM, 36 * INCH_M)
+        if (
+          hrHeightM < limits.minHandrailHeightM - 1e-3 ||
+          hrHeightM > limits.maxHandrailHeightM + 1e-3
+        ) {
+          findings.push({
+            code: 'STR-IRC-10',
+            severity: 'error',
+            stairId,
+            nodeId: String(assembly.id),
+            routeTo: '/build-stairs',
+            message: `Stair '${stairName}' handrail height ${(hrHeightM / INCH_M).toFixed(1)}" must be between 34.0" and 38.0" above tread nosings.`,
+          })
+        }
       }
     }
 

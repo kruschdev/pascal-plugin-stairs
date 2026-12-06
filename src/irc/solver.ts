@@ -380,25 +380,35 @@ export function solveStairGeometry(spec: SolveStairGeometrySpec): SolvedStairPla
   )
 
   const layoutMinSteps = layout === 'winder' ? 5 : layout === 'straight' ? 1 : 2
+  if (totalRiseM < layoutMinSteps * limits.minRiserM - 1e-6) {
+    throw new Error(
+      `solveStairGeometry: totalRiseM (${totalRiseM.toFixed(3)}m) is too small for '${layout}' minimum ${layoutMinSteps} risers at ${(limits.minRiserM / INCH_M).toFixed(2)}" min riser.`,
+    )
+  }
   const minStepsForCode = Math.max(
     layoutMinSteps,
     Math.ceil((totalRiseM - 1e-6) / limits.maxRiserM),
+  )
+  const maxStepsForCode = Math.max(
+    minStepsForCode,
+    Math.floor((totalRiseM + 1e-6) / limits.minRiserM),
   )
   const requestedSteps =
     spec?.stepCount !== undefined ? Math.round(finiteOr(spec.stepCount, 0)) : 0
   let totalSteps =
     requestedSteps > 0
-      ? Math.max(minStepsForCode, requestedSteps)
-      : Math.max(minStepsForCode, Math.round(totalRiseM / targetRiserM))
+      ? Math.min(maxStepsForCode, Math.max(minStepsForCode, requestedSteps))
+      : Math.min(maxStepsForCode, Math.max(minStepsForCode, Math.round(totalRiseM / targetRiserM)))
 
   if (layout === 'u-turn' && !spec?.flight1Steps && !(requestedSteps > 0) && totalSteps % 2 === 1) {
     const evenCandidate = totalSteps + 1
-    if (totalRiseM / evenCandidate >= limits.minRiserM) {
+    if (evenCandidate <= maxStepsForCode && totalRiseM / evenCandidate >= limits.minRiserM) {
       totalSteps = evenCandidate
     }
   }
 
   const stepRiseM = totalRiseM / totalSteps
+  const maxStepsPerFlight = Math.max(1, Math.floor((limits.maxFlightRiseM + 1e-4) / stepRiseM))
   const defaultTreadDepthM =
     codeEdition === 'IBC-2024' ? Math.max(limits.minTreadM, 11.25 * INCH_M) : 10.5 * INCH_M
   const treadDepthM = Math.max(limits.minTreadM, finiteOr(spec?.treadDepthM, defaultTreadDepthM))
@@ -418,45 +428,133 @@ export function solveStairGeometry(spec: SolveStairGeometrySpec): SolvedStairPla
   const rotation = finiteOr(spec?.rotation, 0)
   const baseElevationY = finiteOr(spec?.baseElevationY, 0)
 
-  const segments: StairSegmentDescriptor[] = []
-  if (layout === 'straight') {
-    const needsMidLanding = totalRiseM > limits.maxFlightRiseM + 1e-4 && totalSteps >= 4
-    if (needsMidLanding) {
-      const f1Steps = spec?.flight1Steps
-        ? Math.min(totalSteps - 1, Math.max(1, Math.round(finiteOr(spec.flight1Steps, 1))))
-        : Math.floor(totalSteps / 2)
-      const f2Steps = totalSteps - f1Steps
-      const h1 = round4(f1Steps * stepRiseM)
-      const h2 = round4(totalRiseM - h1)
-      segments.push(
-        {
-          name: 'Lower Straight Flight',
-          segmentType: 'stair',
-          attachmentSide: 'front',
-          width: round4(widthM),
-          length: round4(f1Steps * treadDepthM),
-          height: h1,
-          stepCount: f1Steps,
-        },
-        {
-          name: 'Intermediate Straight Landing',
+  const clampTwoFlightSplit = (defaultFirst: number): number => {
+    const raw = spec?.flight1Steps
+      ? Math.min(totalSteps - 1, Math.max(1, Math.round(finiteOr(spec.flight1Steps, defaultFirst))))
+      : defaultFirst
+    const lo = Math.max(1, totalSteps - maxStepsPerFlight)
+    const hi = Math.min(totalSteps - 1, maxStepsPerFlight)
+    return lo <= hi ? Math.min(hi, Math.max(lo, raw)) : raw
+  }
+
+  const splitFlightIfTall = (
+    totalFlightSteps: number,
+    flightLabel: string,
+    firstAttachSide: 'front' | 'left' | 'right',
+  ) => {
+    const subCount = Math.min(
+      totalFlightSteps,
+      Math.max(1, Math.ceil(totalFlightSteps / maxStepsPerFlight)),
+    )
+    let rem = totalFlightSteps
+    for (let idx = 0; idx < subCount; idx++) {
+      const left = subCount - idx
+      const subSteps = left === 1 ? rem : Math.min(maxStepsPerFlight, Math.ceil(rem / left))
+      rem -= subSteps
+      segments.push({
+        name: subCount === 1 ? flightLabel : `${flightLabel} (Part ${idx + 1})`,
+        segmentType: 'stair',
+        attachmentSide: idx === 0 ? firstAttachSide : 'front',
+        width: round4(widthM),
+        length: round4(subSteps * treadDepthM),
+        height: round4(subSteps * stepRiseM),
+        stepCount: subSteps,
+      })
+      if (idx < subCount - 1) {
+        segments.push({
+          name: `${flightLabel} Mid-Landing ${idx + 1}`,
           segmentType: 'landing',
           attachmentSide: 'front',
           width: round4(widthM),
           length: round4(landingDepthM),
           height: 0,
           stepCount: 0,
-        },
-        {
-          name: 'Upper Straight Flight',
-          segmentType: 'stair',
-          attachmentSide: 'front',
-          width: round4(widthM),
-          length: round4(f2Steps * treadDepthM),
-          height: h2,
-          stepCount: f2Steps,
-        },
+        })
+      }
+    }
+  }
+
+  const segments: StairSegmentDescriptor[] = []
+  if (layout === 'straight') {
+    const needsMidLanding =
+      (totalRiseM > limits.maxFlightRiseM + 1e-4 || totalSteps > maxStepsPerFlight) &&
+      totalSteps >= 2
+    if (needsMidLanding) {
+      const flightCount = Math.min(
+        totalSteps,
+        Math.max(2, Math.ceil(totalSteps / maxStepsPerFlight)),
       )
+      if (flightCount === 2) {
+        const f1Steps = clampTwoFlightSplit(Math.floor(totalSteps / 2))
+        const f2Steps = totalSteps - f1Steps
+        const h1 = round4(f1Steps * stepRiseM)
+        const h2 = round4(totalRiseM - h1)
+        segments.push(
+          {
+            name: 'Lower Straight Flight',
+            segmentType: 'stair',
+            attachmentSide: 'front',
+            width: round4(widthM),
+            length: round4(f1Steps * treadDepthM),
+            height: h1,
+            stepCount: f1Steps,
+          },
+          {
+            name: 'Intermediate Straight Landing',
+            segmentType: 'landing',
+            attachmentSide: 'front',
+            width: round4(widthM),
+            length: round4(landingDepthM),
+            height: 0,
+            stepCount: 0,
+          },
+          {
+            name: 'Upper Straight Flight',
+            segmentType: 'stair',
+            attachmentSide: 'front',
+            width: round4(widthM),
+            length: round4(f2Steps * treadDepthM),
+            height: h2,
+            stepCount: f2Steps,
+          },
+        )
+      } else {
+        let remainingSteps = totalSteps
+        let accumulatedHeight = 0
+        for (let fIdx = 0; fIdx < flightCount; fIdx++) {
+          const flightsLeft = flightCount - fIdx
+          const fSteps =
+            flightsLeft === 1
+              ? remainingSteps
+              : Math.min(maxStepsPerFlight, Math.ceil(remainingSteps / flightsLeft))
+          remainingSteps -= fSteps
+          const fHeight =
+            flightsLeft === 1
+              ? round4(totalRiseM - accumulatedHeight)
+              : round4(fSteps * stepRiseM)
+          accumulatedHeight += fHeight
+          segments.push({
+            name: `Straight Flight ${fIdx + 1}`,
+            segmentType: 'stair',
+            attachmentSide: 'front',
+            width: round4(widthM),
+            length: round4(fSteps * treadDepthM),
+            height: fHeight,
+            stepCount: fSteps,
+          })
+          if (fIdx < flightCount - 1) {
+            segments.push({
+              name: `Intermediate Straight Landing ${fIdx + 1}`,
+              segmentType: 'landing',
+              attachmentSide: 'front',
+              width: round4(widthM),
+              length: round4(landingDepthM),
+              height: 0,
+              stepCount: 0,
+            })
+          }
+        }
+      }
     } else {
       const runLen = round4(totalSteps * treadDepthM)
       segments.push({
@@ -470,69 +568,33 @@ export function solveStairGeometry(spec: SolveStairGeometrySpec): SolvedStairPla
       })
     }
   } else if (layout === 'l-turn') {
-    const f1Steps = spec?.flight1Steps
-      ? Math.min(totalSteps - 1, Math.max(1, Math.round(finiteOr(spec.flight1Steps, 1))))
-      : Math.ceil(totalSteps / 2)
+    const f1Steps = clampTwoFlightSplit(Math.ceil(totalSteps / 2))
     const f2Steps = totalSteps - f1Steps
-    const h1 = round4(f1Steps * stepRiseM)
-    const h2 = round4(totalRiseM - h1)
-    segments.push(
-      {
-        name: 'Lower Flight',
-        segmentType: 'stair',
-        attachmentSide: 'front',
-        width: round4(widthM),
-        length: round4(f1Steps * treadDepthM),
-        height: h1,
-        stepCount: f1Steps,
-      },
-      {
-        name: 'Quarter-Space Turn Landing',
-        segmentType: 'landing',
-        attachmentSide: 'front',
-        width: round4(widthM),
-        length: round4(landingDepthM),
-        height: 0,
-        stepCount: 0,
-      },
-      {
-        name: 'Upper Flight',
-        segmentType: 'stair',
-        attachmentSide: turn === 'right' ? 'right' : 'left',
-        width: round4(widthM),
-        length: round4(f2Steps * treadDepthM),
-        height: h2,
-        stepCount: f2Steps,
-      },
-    )
+    splitFlightIfTall(f1Steps, 'Lower Flight', 'front')
+    segments.push({
+      name: 'Quarter-Space Turn Landing',
+      segmentType: 'landing',
+      attachmentSide: 'front',
+      width: round4(widthM),
+      length: round4(landingDepthM),
+      height: 0,
+      stepCount: 0,
+    })
+    splitFlightIfTall(f2Steps, 'Upper Flight', turn === 'right' ? 'right' : 'left')
   } else if (layout === 'u-turn') {
-    const f1Steps = spec?.flight1Steps
-      ? Math.min(totalSteps - 1, Math.max(1, Math.round(finiteOr(spec.flight1Steps, 1))))
-      : Math.floor(totalSteps / 2)
+    const f1Steps = clampTwoFlightSplit(Math.floor(totalSteps / 2))
     const f2Steps = totalSteps - f1Steps
-    const h1 = round4(f1Steps * stepRiseM)
-    const h2 = round4(totalRiseM - h1)
     const side: 'left' | 'right' = turn === 'right' ? 'right' : 'left'
-    segments.push(
-      {
-        name: 'Lower Flight',
-        segmentType: 'stair',
-        attachmentSide: 'front',
-        width: round4(widthM),
-        length: round4(f1Steps * treadDepthM),
-        height: h1,
-        stepCount: f1Steps,
-      },
-      {
-        name: 'Half-Space Landing (Entry Half)',
-        segmentType: 'landing',
-        attachmentSide: 'front',
-        width: round4(widthM),
-        length: round4(landingDepthM),
-        height: 0,
-        stepCount: 0,
-      },
-    )
+    splitFlightIfTall(f1Steps, 'Lower Flight', 'front')
+    segments.push({
+      name: 'Half-Space Landing (Entry Half)',
+      segmentType: 'landing',
+      attachmentSide: 'front',
+      width: round4(widthM),
+      length: round4(landingDepthM),
+      height: 0,
+      stepCount: 0,
+    })
     if (wellGapM > 0.005) {
       segments.push({
         name: 'Half-Space Landing (Well Bridge)',
@@ -563,15 +625,7 @@ export function solveStairGeometry(spec: SolveStairGeometrySpec): SolvedStairPla
         stepCount: 0,
       })
     }
-    segments.push({
-      name: 'Upper Return Flight',
-      segmentType: 'stair',
-      attachmentSide: side,
-      width: round4(widthM),
-      length: round4(f2Steps * treadDepthM),
-      height: h2,
-      stepCount: f2Steps,
-    })
+    splitFlightIfTall(f2Steps, 'Upper Return Flight', side)
   } else if (layout === 'winder') {
     const rawWinderSteps =
       spec?.winderSteps !== undefined ? Math.round(finiteOr(spec.winderSteps, 3)) : 3
@@ -715,14 +769,21 @@ export function computeStairwellOpening(
     for (let s = 0; s < steps; s++) {
       const t0 = s / steps
       const t1 = (s + 1) / steps
-      const treadTopY = seg.yStart + (s + 1) * seg.stepRiseM
-      const clearance = soffitY - treadTopY
-      const passesThroughSlab = treadTopY >= soffitY - 0.05
-      if (clearance < minHeadroomM - EPS || passesThroughSlab) {
+      // IRC R311.7.2 sloped plane tangent to tread nosings rises from (s+1)*rise at t0 to min(steps, s+2)*rise at t1
+      const y0 = seg.yStart + (s + 1) * seg.stepRiseM
+      const y1 = s + 1 < steps ? seg.yStart + (s + 2) * seg.stepRiseM : seg.yEnd
+      const clearanceEnd = soffitY - y1
+      const passesThroughSlab = y1 >= soffitY - 0.05
+      if (clearanceEnd < minHeadroomM - EPS || passesThroughSlab) {
+        let fracStart = t0
+        if (soffitY - y0 >= minHeadroomM - EPS && y0 < soffitY - 0.05 && y1 > y0 + 1e-6) {
+          const alpha = Math.max(0, Math.min(1, (soffitY - minHeadroomM - y0) / (y1 - y0)))
+          fracStart = t0 + (t1 - t0) * alpha
+        }
         const [dirX, dirZ] = rotateStairXZ(0, 1, seg.worldRotation)
         const [perpX, perpZ] = rotateStairXZ(1, 0, seg.worldRotation)
         const hw = seg.width / 2
-        for (const frac of [t0, t1]) {
+        for (const frac of [fracStart, t1]) {
           const cx = seg.startWorld[0] + dirX * (seg.length * frac)
           const cz = seg.startWorld[2] + dirZ * (seg.length * frac)
           for (const sgn of [-1, 1] as const) {
@@ -1103,7 +1164,7 @@ export function autopopulateStairsScene(
   let slabsCut = 0
 
   const addLevelChild = (lvlId: string, childId: string) => {
-    const lvl = nodes[lvlId]
+    const lvl = Object.prototype.hasOwnProperty.call(nodes, lvlId) ? nodes[lvlId] : undefined
     if (!lvl) return
     let set = pendingLevelChildren.get(lvlId)
     if (!set) {
@@ -1116,11 +1177,13 @@ export function autopopulateStairsScene(
   for (const stair of stairs) {
     const stairId = String(stair.id)
     const levelId = resolveNodeLevelId(stair as SceneNodeLike, nodes as Record<string, SceneNodeLike>)
-    const levelNode = levelId ? nodes[levelId] : undefined
+    const levelNode =
+      levelId && Object.prototype.hasOwnProperty.call(nodes, levelId) ? nodes[levelId] : undefined
     const buildingId = typeof levelNode?.parentId === 'string' ? levelNode.parentId : null
-    const bldgLevels = (buildingId ? (levelsByBuilding.get(buildingId) ?? []) : []).filter(
-      (l) => !isRoofCarrierOnlyLevel(l, nodes),
-    )
+    const rawBldgLevels = buildingId
+      ? (levelsByBuilding.get(buildingId) ?? [])
+      : ([...levelsByBuilding.values()].find((lvls) => lvls.some((l) => l.id === levelId)) ?? [])
+    const bldgLevels = rawBldgLevels.filter((l) => !isRoofCarrierOnlyLevel(l, nodes))
     const srcIdx = levelId ? bldgLevels.findIndex((l) => l.id === levelId) : -1
     const upperLevel =
       srcIdx >= 0 && srcIdx + 1 < bldgLevels.length ? bldgLevels[srcIdx + 1] : null
@@ -1173,11 +1236,26 @@ export function autopopulateStairsScene(
     })
 
     const hasExistingAssembly = all.some(
-      (n) => n && n.type === 'stairs:assembly' && n.stairId === stairId && n.visible !== false,
+      (n) =>
+        n &&
+        n.type === 'stairs:assembly' &&
+        (n.targetStairId === stairId || n.stairId === stairId) &&
+        n.visible !== false,
     )
     if (!hasExistingAssembly) {
       const asmId = `stairs_asm_${stairId}`
       const archetype = inferStairArchetypeFromSegments(effectiveSegments)
+      const openGuardSide: RailSideMode =
+        stair.railingMode === 'left' ||
+        stair.railingMode === 'right' ||
+        stair.railingMode === 'both' ||
+        stair.railingMode === 'none'
+          ? stair.railingMode
+          : constructionStyle === 'poured-concrete'
+            ? 'none'
+            : 'right'
+      const wallHandrailSide: RailSideMode =
+        openGuardSide === 'both' ? 'none' : openGuardSide === 'left' ? 'right' : 'left'
       const asmNode: SceneNodeLike = {
         id: asmId,
         type: 'stairs:assembly',
@@ -1185,6 +1263,7 @@ export function autopopulateStairsScene(
         parentId: levelId ?? stair.parentId ?? null,
         levelId: levelId ?? null,
         visible: true,
+        targetStairId: stairId,
         stairId,
         archetype,
         codeEdition,
@@ -1194,6 +1273,8 @@ export function autopopulateStairsScene(
         stringerStock: sizing.stringerStock,
         stringerCount: sizing.stringerCount,
         effectiveThroatIn: sizing.effectiveThroatIn,
+        openGuardSide,
+        wallHandrailSide,
         underStairSoffit:
           constructionStyle === 'poured-concrete' || constructionStyle === 'pt-exterior-deck'
             ? 'none'
@@ -1226,8 +1307,21 @@ export function autopopulateStairsScene(
     if (upperLevel && upperY !== null) {
       const upperLevelId = String(upperLevel.id)
       const upperSlabs = all.filter(
-        (n) => n?.type === 'slab' && n.parentId === upperLevelId && Array.isArray(n.polygon),
+        (n) =>
+          n?.type === 'slab' &&
+          n.visible !== false &&
+          n.parentId === upperLevelId &&
+          Array.isArray(n.polygon),
       )
+      const lowerCeilings = levelId
+        ? all.filter(
+            (n) =>
+              n?.type === 'ceiling' &&
+              n.visible !== false &&
+              n.parentId === levelId &&
+              Array.isArray(n.polygon),
+          )
+        : []
       const slabThick =
         upperSlabs.length > 0 ? Math.max(0.16, finiteOr(upperSlabs[0].thickness, 0.28)) : 0.28
       const opening = computeStairwellOpening(
@@ -1241,7 +1335,7 @@ export function autopopulateStairsScene(
 
       if (opening) {
         if (cutUpperSlabOpenings) {
-          for (const sl of upperSlabs) {
+          for (const sl of [...upperSlabs, ...lowerCeilings]) {
             const slId = String(sl.id)
             const existingHoles: Vec2[][] = pendingSlabHoles.get(slId)
               ? [...pendingSlabHoles.get(slId)!]
@@ -1254,7 +1348,7 @@ export function autopopulateStairsScene(
             if (!alreadyCut && pointInPolygon2D(centerX, centerZ, sl.polygon, 0.05)) {
               existingHoles.push(opening.polygon)
               pendingSlabHoles.set(slId, existingHoles)
-              slabsCut += 1
+              if (sl.type === 'slab') slabsCut += 1
             }
           }
         }
@@ -1277,11 +1371,15 @@ export function autopopulateStairsScene(
             visible: true,
             stairId,
             openingPolygon: opening.polygon,
+            elevationY: 0,
             slabThicknessM: slabThick,
             trimmerDesignation: sizing.trimmerDesignation,
             headerDesignation: sizing.headerDesignation,
+            stringerCount: sizing.stringerCount,
+            headerHangerSku: sizing.headerHangerSku,
             hangerSku: sizing.headerHangerSku,
             stringerConnectorSku: sizing.stringerConnectorSku,
+            firestopTopBottom: true,
           }
           createdNodes.push(hdrNode)
           addLevelChild(upperLevelId, hdrId)
@@ -1294,9 +1392,9 @@ export function autopopulateStairsScene(
         )
         if (includeGalleryGuard && !hasExistingGuard) {
           const grdId = `stairs_grd_${stairId}`
-          const lastFlight = flightSegs.at(-1)
-          const [exitDirX, exitDirZ] = lastFlight
-            ? rotateStairXZ(0, 1, lastFlight.worldRotation)
+          const exitSeg = worldSegs.at(-1) ?? flightSegs.at(-1)
+          const [exitDirX, exitDirZ] = exitSeg
+            ? rotateStairXZ(0, 1, exitSeg.worldRotation)
             : [0, 1]
           const b = opening.bounds
           const corners: Vec2[] = [
@@ -1338,6 +1436,8 @@ export function autopopulateStairsScene(
             stairId,
             codeEdition,
             guardStyle,
+            treadSpecies,
+            elevationY: 0,
             heightM: round4(limits.minGuardHeightM),
             maxOpeningM: round4(3.75 * INCH_M),
             hasToeKick: false,
@@ -1358,7 +1458,8 @@ export function autopopulateStairsScene(
     const origChildren: string[] = Array.isArray(nodes[lvlId]?.children)
       ? nodes[lvlId].children
       : []
-    if (childSet.size !== origChildren.length) {
+    const origSet = new Set(origChildren)
+    if (childSet.size !== origSet.size || [...childSet].some((id) => !origSet.has(id))) {
       updatedNodes.push({ id: lvlId, patch: { children: [...childSet] } })
     }
   }

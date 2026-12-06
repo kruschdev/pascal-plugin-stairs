@@ -43,6 +43,7 @@ export const StairsAssemblyNode = BaseNode.extend({
   id: objectId('strasm'),
   type: nodeType('stairs:assembly'),
   targetStairId: z.string().default(''),
+  stairId: z.string().optional(),
   position: z.tuple([z.number(), z.number(), z.number()]).default([0, 0, 0]),
   rotation: z.number().default(0),
   archetype: StairArchetypeEnum.default('straight'),
@@ -84,14 +85,15 @@ function resolveStairAndSegments(
   node: StairsAssemblyNode,
   ctx: GeometryContext | undefined,
 ): { stair: SceneNodeLike; segments: SceneNodeLike[] } {
-  const target = node.targetStairId ? lookupContextNode(ctx, node.targetStairId) : undefined
+  const linkedStairId = node.targetStairId || node.stairId || ''
+  const target = linkedStairId ? lookupContextNode(ctx, linkedStairId) : undefined
   if (target && target.type === 'stair') {
     const segments: SceneNodeLike[] = []
     const childIds = Array.isArray(target.children) ? target.children : []
     for (const cid of childIds) {
       if (typeof cid !== 'string') continue
       const seg = lookupContextNode(ctx, cid)
-      if (seg && seg.type === 'stair-segment') {
+      if (seg && seg.type === 'stair-segment' && seg.visible !== false) {
         segments.push(seg)
       }
     }
@@ -99,7 +101,12 @@ function resolveStairAndSegments(
       const raw = ctx as unknown as ContextNodeLookup
       if (raw.nodes) {
         for (const candidate of Object.values(raw.nodes)) {
-          if (candidate.type === 'stair-segment' && candidate.parentId === target.id) {
+          if (
+            candidate &&
+            candidate.type === 'stair-segment' &&
+            candidate.parentId === target.id &&
+            candidate.visible !== false
+          ) {
             segments.push(candidate)
           }
         }
@@ -117,11 +124,11 @@ function resolveStairAndSegments(
     }
   }
 
-  // Deterministic standalone fallback geometry when targetStairId is unbound or outside context
+  // Deterministic standalone fallback geometry when targetStairId / stairId is unbound or outside context
   const defaultWidthM = node.codeEdition === 'IBC-2024' ? 1.1176 : 0.9652
-  const fallbackStairId = node.targetStairId || `${node.id}-fallback-stair`
+  const fallbackStairId = linkedStairId || `${node.id}-fallback-stair`
   const fallbackSegments: SceneNodeLike[] =
-    node.archetype === 'l-turn' || node.archetype === 'u-turn'
+    node.archetype === 'u-turn'
       ? [
           {
             id: `${fallbackStairId}-seg-1`,
@@ -129,8 +136,9 @@ function resolveStairAndSegments(
             parentId: fallbackStairId,
             segmentType: 'stair',
             width: defaultWidthM,
-            length: 1.778,
+            length: 2.032,
             height: 1.3716,
+            stepCount: 8,
             riserCount: 8,
             riserHeight: 0.17145,
             treadDepth: 0.254,
@@ -138,15 +146,29 @@ function resolveStairAndSegments(
             fillToFloor: false,
           },
           {
-            id: `${fallbackStairId}-landing`,
+            id: `${fallbackStairId}-landing-1`,
             type: 'stair-segment',
             parentId: fallbackStairId,
             segmentType: 'landing',
             width: defaultWidthM,
             length: defaultWidthM,
             height: 0,
+            stepCount: 0,
             riserCount: 0,
             attachmentSide: 'front',
+            fillToFloor: false,
+          },
+          {
+            id: `${fallbackStairId}-landing-2`,
+            type: 'stair-segment',
+            parentId: fallbackStairId,
+            segmentType: 'landing',
+            width: defaultWidthM,
+            length: defaultWidthM,
+            height: 0,
+            stepCount: 0,
+            riserCount: 0,
+            attachmentSide: 'right',
             fillToFloor: false,
           },
           {
@@ -155,32 +177,129 @@ function resolveStairAndSegments(
             parentId: fallbackStairId,
             segmentType: 'stair',
             width: defaultWidthM,
-            length: 1.778,
+            length: 2.032,
             height: 1.3716,
+            stepCount: 8,
             riserCount: 8,
             riserHeight: 0.17145,
             treadDepth: 0.254,
-            attachmentSide: node.archetype === 'u-turn' ? 'right' : 'right',
+            attachmentSide: 'right',
             fillToFloor: false,
           },
         ]
-      : [
-          {
-            id: `${fallbackStairId}-seg-1`,
-            type: 'stair-segment',
-            parentId: fallbackStairId,
-            segmentType: 'stair',
-            width: defaultWidthM,
-            length: 3.556,
-            height: 2.7432,
-            riserCount: 15,
-            riserHeight: 0.18288,
-            treadDepth: 0.254,
-            attachmentSide: 'front',
-            fillToFloor: false,
-          },
-        ]
+      : node.archetype === 'l-turn'
+        ? [
+            {
+              id: `${fallbackStairId}-seg-1`,
+              type: 'stair-segment',
+              parentId: fallbackStairId,
+              segmentType: 'stair',
+              width: defaultWidthM,
+              length: 2.032,
+              height: 1.3716,
+              stepCount: 8,
+              riserCount: 8,
+              riserHeight: 0.17145,
+              treadDepth: 0.254,
+              attachmentSide: 'front',
+              fillToFloor: false,
+            },
+            {
+              id: `${fallbackStairId}-landing`,
+              type: 'stair-segment',
+              parentId: fallbackStairId,
+              segmentType: 'landing',
+              width: defaultWidthM,
+              length: defaultWidthM,
+              height: 0,
+              stepCount: 0,
+              riserCount: 0,
+              attachmentSide: 'front',
+              fillToFloor: false,
+            },
+            {
+              id: `${fallbackStairId}-seg-2`,
+              type: 'stair-segment',
+              parentId: fallbackStairId,
+              segmentType: 'stair',
+              width: defaultWidthM,
+              length: 2.032,
+              height: 1.3716,
+              stepCount: 8,
+              riserCount: 8,
+              riserHeight: 0.17145,
+              treadDepth: 0.254,
+              attachmentSide: 'right',
+              fillToFloor: false,
+            },
+          ]
+        : node.archetype === 'winder'
+          ? [
+              {
+                id: `${fallbackStairId}-seg-1`,
+                type: 'stair-segment',
+                parentId: fallbackStairId,
+                segmentType: 'stair',
+                width: defaultWidthM,
+                length: 1.524,
+                height: 1.0973,
+                stepCount: 6,
+                riserCount: 6,
+                riserHeight: 0.18288,
+                treadDepth: 0.254,
+                attachmentSide: 'front',
+                fillToFloor: false,
+              },
+              {
+                id: `${fallbackStairId}-winder`,
+                type: 'stair-segment',
+                parentId: fallbackStairId,
+                segmentType: 'winder',
+                width: defaultWidthM,
+                length: defaultWidthM,
+                height: 0.5486,
+                stepCount: 3,
+                riserCount: 3,
+                riserHeight: 0.18288,
+                treadDepth: 0.254,
+                attachmentSide: 'front',
+                fillToFloor: false,
+              },
+              {
+                id: `${fallbackStairId}-seg-2`,
+                type: 'stair-segment',
+                parentId: fallbackStairId,
+                segmentType: 'stair',
+                width: defaultWidthM,
+                length: 1.524,
+                height: 1.0973,
+                stepCount: 6,
+                riserCount: 6,
+                riserHeight: 0.18288,
+                treadDepth: 0.254,
+                attachmentSide: 'right',
+                fillToFloor: false,
+              },
+            ]
+          : [
+              {
+                id: `${fallbackStairId}-seg-1`,
+                type: 'stair-segment',
+                parentId: fallbackStairId,
+                segmentType: 'stair',
+                width: defaultWidthM,
+                length: 3.81,
+                height: 2.7432,
+                stepCount: 15,
+                riserCount: 15,
+                riserHeight: 0.18288,
+                treadDepth: 0.254,
+                attachmentSide: 'front',
+                fillToFloor: false,
+              },
+            ]
 
+  const totalSteps = fallbackSegments.reduce((acc, s) => acc + Number(s.stepCount ?? 0), 0)
   return {
     stair: {
       id: fallbackStairId,
@@ -189,8 +308,9 @@ function resolveStairAndSegments(
       rotation: 0,
       width: defaultWidthM,
       totalRise: 2.7432,
-      riserCount: node.archetype === 'l-turn' || node.archetype === 'u-turn' ? 16 : 15,
-      stairType: node.archetype,
+      stepCount: totalSteps,
+      riserCount: totalSteps,
+      stairType: 'straight',
       children: fallbackSegments.map((s) => s.id),
     },
     segments: fallbackSegments,
@@ -209,23 +329,45 @@ export function getStairsAssemblyPorts(node: StairsAssemblyNode): NodePort[] {
   const oz = finiteOr(node.position[2], 0)
   const yaw = finiteOr(node.rotation, 0)
   const widthM = node.codeEdition === 'IBC-2024' ? 1.1176 : 0.9652
-  const runM = node.archetype === 'straight' ? 3.556 : 2.7432
   const riseM = 2.7432
-  const [tx, tz] = rotatePlanPoint(0, runM, yaw)
-  const [dirX, dirZ] = rotatePlanPoint(0, 1, yaw)
+
+  let localTopX = 0
+  let localTopZ = 3.81
+  let localExitDirX = 0
+  let localExitDirZ = 1
+  if (node.archetype === 'l-turn') {
+    localTopX = -(widthM * 0.5 + 2.032)
+    localTopZ = 2.032 + widthM * 0.5
+    localExitDirX = -1
+    localExitDirZ = 0
+  } else if (node.archetype === 'winder') {
+    localTopX = -(widthM * 0.5 + 1.524)
+    localTopZ = 1.524 + widthM * 0.5
+    localExitDirX = -1
+    localExitDirZ = 0
+  } else if (node.archetype === 'u-turn') {
+    localTopX = -widthM
+    localTopZ = 0
+    localExitDirX = 0
+    localExitDirZ = -1
+  }
+
+  const [tx, tz] = rotatePlanPoint(localTopX, localTopZ, yaw)
+  const [entryDirX, entryDirZ] = rotatePlanPoint(0, -1, yaw)
+  const [exitDirX, exitDirZ] = rotatePlanPoint(localExitDirX, localExitDirZ, yaw)
 
   return [
     {
       id: 'bottom-landing',
       position: [ox, oy, oz],
-      direction: [-dirX, 0, -dirZ],
+      direction: [entryDirX, 0, entryDirZ],
       diameter: widthM,
       system: 'structural',
     },
     {
       id: 'top-landing',
       position: [ox + tx, oy + riseM, oz + tz],
-      direction: [dirX, 0, dirZ],
+      direction: [exitDirX, 0, exitDirZ],
       diameter: widthM,
       system: 'structural',
     },
@@ -243,29 +385,27 @@ export function buildStairsAssemblyGeometry(
   }
 
   const { stair, segments } = resolveStairAndSegments(node, ctx)
-  const invokeBuild = buildArchitecturalStair3D as unknown as (
-    stairNode: SceneNodeLike,
-    segmentNodes: readonly SceneNodeLike[],
-    options?: Record<string, unknown>,
-  ) => Group
+  const nodesMap: Record<string, Record<string, unknown>> = {
+    [stair.id]: stair,
+  }
+  for (const seg of segments) {
+    nodesMap[seg.id] = seg
+  }
 
-  const built = invokeBuild(stair, segments, {
-    archetype: node.archetype,
+  const built = buildArchitecturalStair3D(stair, nodesMap, {
     constructionStyle: node.constructionStyle,
     guardStyle: node.guardStyle,
     treadSpecies: node.treadSpecies,
-    stringerStock: node.stringerStock,
     openGuardSide: node.openGuardSide,
     wallHandrailSide: node.wallHandrailSide,
     guardHeightM: finiteOr(node.guardHeightM, 0.9144),
     handrailHeightM: finiteOr(node.handrailHeightM, 0.9144),
     underStairSoffit: node.underStairSoffit,
     cutawayRailSplitY: finiteOr(node.cutawayRailSplitY, 2.1),
-    codeEdition: node.codeEdition,
-    worldSpace: false,
+    renderDetailedMillwork: node.renderDetailedMillwork,
   })
 
-  group.add(built)
+  group.add(built.root)
   return group
 }
 
@@ -403,9 +543,10 @@ export const stairsAssemblyRenderDefinition: NodeDefinition<typeof StairsAssembl
     snappable: {},
   },
   geometry: buildStairsAssemblyGeometry,
-  geometryKey: (n) =>
-    JSON.stringify([
-      n.targetStairId,
+  geometryKey: (n) => {
+    const ext = n as Record<string, unknown>
+    return JSON.stringify([
+      n.targetStairId || n.stairId || '',
       n.archetype,
       n.constructionStyle,
       n.guardStyle,
@@ -419,7 +560,11 @@ export const stairsAssemblyRenderDefinition: NodeDefinition<typeof StairsAssembl
       n.cutawayRailSplitY,
       n.codeEdition,
       n.renderDetailedMillwork,
-    ]),
+      ext.widthM ?? null,
+      ext.stepRiseM ?? null,
+      ext.treadDepthM ?? null,
+    ])
+  },
   ports: getStairsAssemblyPorts,
   floorplan: buildStairsAssemblyFloorplan,
   presentation: {
