@@ -1,5 +1,6 @@
 node_modules/
 dist/
 .agent/
+.x-launch-work/
 .DS_Store
 *.tsbuildinfo

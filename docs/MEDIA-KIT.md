@@ -6,6 +6,8 @@ Ready-to-share high-resolution visual assets, CAD contact sheets, and launch cop
 
 | Asset | Resolution / Format | Primary Use |
 |---|---|---|
+| [`assets/pascal-stairs-x-launch.mp4`](../assets/pascal-stairs-x-launch.mp4) | `1280 x 720` 24fps H.264 + EBU R128 AAC | Narrated 6-beat X, LinkedIn, Discord & GitHub Discussions launch video. |
+| [`assets/demo-walkthrough.gif`](../assets/demo-walkthrough.gif) | `800 x 450` 10fps Looping GIF | Inline README & PR showcase loop across 3D turntables, cutaways, and BOM dashboard. |
 | [`assets/social-preview.png`](../assets/social-preview.png) | `1280 x 640` PNG | GitHub Social Preview, OpenGraph card, X/LinkedIn link card. |
 | [`assets/demo-stair-cutaways.png`](../assets/demo-stair-cutaways.png) | `1920 x 780` PNG | 4-panel studio 3D stair & stairwell engineering cutaways (U-Turn Switchback, 6'-8" Headroom Cutout, LVL Trimmer/Header Framing, HSS Mono-Steel). |
 | [`assets/cad-material-catalog.png`](../assets/cad-material-catalog.png) | `1920 x 1320` PNG | Complete 24-model clean-room MIT Stair, Balustrade & Simpson Hardware CAD contact sheet. |

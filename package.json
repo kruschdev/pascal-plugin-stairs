@@ -41,6 +41,7 @@
     "render:cutaways": "bun scripts/render-stair-cutaways.ts",
     "render:catalog": "bun scripts/render-cad-contact-sheet.ts",
     "render:social": "bun scripts/render-social-preview.ts",
+    "render:x-launch": "bun scripts/render-stairs-x-launch-video.ts",
     "check": "bun run check-types && bun test && bun run check:render && bun run build"
   },
   "dependencies": {

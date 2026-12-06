@@ -12,6 +12,8 @@ I built this plugin to solve the structural and architectural gaps of vertical c
 
 ![Pascal Plugin Stairs Social Preview](./assets/social-preview.png)
 
+![Pascal Plugin Stairs Walkthrough Demo](./assets/demo-walkthrough.gif)
+
 ![Pascal Plugin Stairs 4-Panel 3D Cutaways Showcase](./assets/demo-stair-cutaways.png)
 
 ## Why a Dedicated Stair Plugin?
