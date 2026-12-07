@@ -13,6 +13,7 @@ import * as THREE from 'three'
 import {
   compileStructuralFramingGraph,
   type FramingCrawlspaceGirderSpec,
+  type FramingSpatialGraphInput,
   type StructuralFramingGraph,
 } from './framing-graph'
 
@@ -26,8 +27,16 @@ export interface FramingBuildOptions {
   isFramedFloorSlab?: (slab: any) => boolean
   /** Optional stud/rafter/joist on-center spacing in meters (defaults to 0.4064 m / 16" OC). */
   ocSpacingM?: number
+  /** Optional compiled spatial-graph inputs (footprint levels, valley segments, auto hold-down corners). */
+  spatialGraph?: FramingSpatialGraphInput
   /** Optional pre-compiled StructuralFramingGraph to project without recompiling. */
   precompiledGraph?: StructuralFramingGraph
+  /**
+   * Optional flag to omit graph hardware meshes (`FramingHoldDowns` / `FramingSimpsonSlopedHangers`)
+   * when an external dedicated connector renderer (`buildSimpsonConnectors3D`) owns all hardware rendering.
+   * Defaults to `false` for backward compatibility.
+   */
+  skipHardwareMeshes?: boolean
 }
 
 export interface TimberFramingResult {
@@ -54,6 +63,7 @@ export function buildSceneTimberFraming3D(
       holdDownCorners: opts.holdDownCorners,
       isFramedFloorSlab: opts.isFramedFloorSlab,
       ocSpacingM: opts.ocSpacingM,
+      spatialGraph: opts.spatialGraph,
     })
 
   const frameGrp = new THREE.Group()
@@ -113,17 +123,20 @@ export function buildSceneTimberFraming3D(
     }
   }
 
+  const skipHardwareMeshes = opts.skipHardwareMeshes === true
   let holdDownCount = 0
   for (const hw of graph.hardware) {
     if (!(hw.quantity > 0)) continue
     if (hw.kind === 'hold-down') {
-      dummy.position.set(hw.position[0], hw.position[1], hw.position[2])
-      dummy.rotation.set(0, 0, 0)
-      dummy.scale.set(0.085, 0.36, 0.085)
-      dummy.updateMatrix()
-      hduMatrices.push(dummy.matrix.clone())
       holdDownCount += hw.quantity
-    } else if (hw.kind === 'sloped-hanger') {
+      if (!skipHardwareMeshes) {
+        dummy.position.set(hw.position[0], hw.position[1], hw.position[2])
+        dummy.rotation.set(0, 0, 0)
+        dummy.scale.set(0.085, 0.36, 0.085)
+        dummy.updateMatrix()
+        hduMatrices.push(dummy.matrix.clone())
+      }
+    } else if (hw.kind === 'sloped-hanger' && !skipHardwareMeshes) {
       dummy.position.set(hw.position[0], hw.position[1], hw.position[2])
       dummy.rotation.set(0, 0, 0)
       dummy.scale.set(0.065, 0.17, 0.08)
