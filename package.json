@@ -1,6 +1,6 @@
 {
   "name": "@kruschdev/pascal-plugin-stairs",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Deterministic IRC R311.7 / R312.1 / IBC 1011 multi-flight stair & balustrade engineering plugin for Pascal Editor: bay-constrained straight/L-turn/U-turn/winder solver, 6'-8\" headroom slab cutouts, R502.10 stairwell trimmer headers, cutaway-clean 3D millwork, 24 MIT .glb CAD models, and CSI Div 05/06 priced BOMs.",
   "author": "kruschdev <kruschdev@users.noreply.github.com>",
   "license": "MIT",
