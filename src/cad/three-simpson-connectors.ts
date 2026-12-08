@@ -254,7 +254,7 @@ export function buildSimpsonConnectors3D(
   const anchorBoltMatrices: THREE.Matrix4[] = []
   const clipMatrices: THREE.Matrix4[] = []
 
-  const counts: Record<string, number> = {
+  const counts = {
     'H2.5A': 0,
     LSSU210: 0,
     'LUS210/LUS212': 0,
